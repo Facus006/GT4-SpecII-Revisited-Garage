@@ -15,6 +15,7 @@
 #include <deque>
 #include <map>
 #include <memory>
+#include <functional>
 #include <optional>
 #include <string>
 #include <utility>
@@ -39,6 +40,7 @@ struct LiveWidget : script::Module {
     std::shared_ptr<script::Heap> actor;                              // what moves or fades it (`widget.actor`)
     std::map<std::string, std::shared_ptr<script::Reference>> extras; // attributes the program keeps that are no layout property
     bool by_name_ = false; // inside element(): a name that is not there is nil
+    std::shared_ptr<struct CarStand> stand;                           // a car face's in a page of ours (faces_car.h)
     std::weak_ptr<LiveWidget> focus;                                  // a page's: the widget of it that has the focus
     std::vector<std::weak_ptr<LiveWidget>> focus_chain;               // a page's: the widgets that have the focus bits (the focus and its parents)
     std::weak_ptr<LiveWidget> focus_seen;                             // a page's: the focus its last picture had (the focus events)
@@ -130,7 +132,7 @@ inline script::Value widget_value(const std::shared_ptr<LiveWidget>& w) { return
 
 // The pad as the menus read it. The program turns each button into a key code (the table at
 // 0x619370 of the US program: a pad mask and the code); `keysym` gives the code.
-enum class Key { Up, Down, Left, Right, Accept, Cancel, Start, Select, L1, R1, L2, R2, Square, Triangle };
+enum class Key { Up, Down, Left, Right, Accept, Cancel, Start, Select, L1, R1, L2, R2, Square, Triangle, Circle };
 int keysym(Key k);
 const char* key_name(Key k);
 std::optional<Key> key_by_name(const std::string& name);
@@ -335,6 +337,19 @@ public:
     bool take_suspend_exit() { return std::exchange(suspend_exit_, false); }
     std::string translate(const script::Value& module, const std::string& page, const std::string& key);
     // A text of ours for a key of a page of the text (a mod maker's name under "TunerName"), over every project's.
+    // A text of ours that changes with the game (a wheel size's name with what it gives the car), asked for before any other.
+    std::function<std::optional<std::string>(const std::string& page, const std::string& key)> own_text;
+    // A page of ours over the game's (auto_shop.h): it takes the keys first (true: taken), is stepped each picture, and while it is shown
+    // the pad's Square and Circle are keys of their own.
+    std::function<bool(Key)> own_keys;
+    std::function<void()> own_step;
+    std::function<bool()> own_shown;
+    // The engine shop (workshop.h): asked for by GT Auto's button; the app shows its page. `workshop`: its work on the car driven.
+    bool take_workshop_asked() { return std::exchange(workshop_asked_, false); }
+    void ask_workshop() { workshop_asked_ = true; }
+    std::function<std::shared_ptr<class Workshop>()> workshop;
+    std::shared_ptr<class BattleCars> battle; // the 2 Player Battle's own cars (battle_cars.h)
+    std::function<void()> workshop_bought; // the page shown says the credits left
     void add_text(const std::string& page, const std::string& key, const std::string& text) { added_text_[page][key] = text; }
     std::shared_ptr<LiveWidget> common_page(const std::string& name);
     // Calls a widget's script function now, to its end (a wait in it is passed over).
@@ -400,6 +415,7 @@ private:
 
     FileReader read_;
     Config config_;
+    bool workshop_asked_ = false;
     bool saves_asked_ = false, autosave_due_ = false, suspend_exit_ = false;
     std::string options_kept_; // (the options as last written or read: save_options)
     bool warmed_ = false; // warm_while_idle has nothing more to do

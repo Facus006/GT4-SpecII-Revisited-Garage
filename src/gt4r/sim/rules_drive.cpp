@@ -64,9 +64,10 @@ F power_cap(const EngineBlock& e, F t, F w) {
 
 // 0x355410: the rev limiter (on at the rev limit, off 500 rpm below it) and the throttle's torque less the friction.
 F engine_output(ex::Car& c, const EngineBlock& e, F x) {
+    const s32 limit = e.launch.state == Launch::On ? std::min(s32(e.launch.rpm), s32(e.rev_limit)) : s32(e.rev_limit); // (ours: the launch's)
     if (c.rev_limiter == 0) {
-        if (!(s32(c.rpm) < s32(e.rev_limit))) c.rev_limiter = 1;
-    } else if (s32(c.rpm) < s32(e.rev_limit) - 500) c.rev_limiter = 0;
+        if (!(s32(c.rpm) < limit)) c.rev_limiter = 1;
+    } else if (s32(c.rpm) < limit - e.limiter_drop) c.rev_limiter = 0;
     F t = k0;
     if (c.rev_limiter == 0) t = x * (c.torque_wot + c.torque_friction);
     return power_cap(e, t - c.torque_friction, c.omega);
@@ -915,7 +916,10 @@ void engine_speed(ex::Car& c, DriveExtra& x, const WheelLayout& l, const DriveTa
         const F idle = int_to_f(e.idle) * kRpm;
         // (layout 7: the engine charging its store, 0x355F80)
         const F t = d.layout == 7 && tables ? idle_charge(c, x, tables->motors) : engine_torque(c, x, c.throttle);
-        const F w = c.omega + (t * d.inv_engine_inertia) * dt;
+        F w = c.omega + (t * d.inv_engine_inertia) * dt;
+        // (ours: free of the car an engine runs hundreds of rpm past a limit in one step: the launch's holds as the loaded engine's does)
+        if (e.launch.state == Launch::On && e.launch.rpm < s32(e.rev_limit))
+            if (const F cap = int_to_f(s32(e.launch.rpm) + 10) * kRpm; c.omega <= cap && cap < w) w = cap;
         c.omega = w < idle ? idle : w;
         x.marks[0] = 0;
         engine_rpm(c, x);

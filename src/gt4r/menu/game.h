@@ -65,6 +65,17 @@ struct RaceRequest {
     std::string replay_file;
     // The car when it is one of the garage's (-1: a car picked by its label).
     int garage_slot = -1, garage_slot_2p = -1;
+    // Arcade's 2 Player Battle with cars of a garage (car_garage, car_garage_2p: MCarGarage objects, of the game played or of
+    // another save's): each player's as the scripts left it, none for a car picked by its label.
+    struct GarageCar {
+        std::string car;
+        int paint = 0;
+        sim::Equipment equipment;       // the sheet in use
+        std::array<u8, 0x20> condition{};
+        bool built = false; // one built for the battle (battle_cars.h): the tires and aids are those chosen on the page
+    };
+    std::array<std::optional<GarageCar>, 2> garage_cars; // (the first also Arcade's single race and time trial with a kept car)
+    bool even = false; // that single race's opponents get its power and weight, and drive by enemy_level (sim/even_field.h)
     // The B-spec driver (menu/game_bspec.h): its book as the game has it and the course's marks (the course
     // record's +0x228 bytes; none when the course has no record). The race makes the driver's record of 0x40
     // bytes for the car's class with bspec::race_record (0x468710).
@@ -102,6 +113,7 @@ struct RaceResult {
     float bspec_distance_m = 0; // and how much of it the B-spec driver drove
     int score = -1;        // the race's A-spec points (-1: none)
     int garage_slot = -1;  // the car driven's place in the garage (-1: not a garage car)
+    bool built = false;    // one of the player's kept cars (battle_cars.h): no record of the game's takes it
     // The car's condition block as the race's step left it (the car's +0x6DC, 0x20 bytes: the odometer, the engine's and
     // oil's distances, the dirt, the body's distance; the step adds each by its distance and the dirt by the wheels'
     // sliding, 0x35DD00, 0x3438C8). None: the run did not keep one (the distance is then added from `distance_m`).

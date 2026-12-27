@@ -373,6 +373,7 @@ void CarSound::update(const CarSoundState& car, const SoundListener& listener, b
     const RaceSoundTables::Params& k = t.params;
     const SoundView view = sound_view(listener.kind, target);
     const auto gain = [&](SoundChannel c) { return t.view_gain(view, c); };
+    const CarVolumes volume = mix.volumes.of(mix.rivals && !target); // (the player's)
     report_ = Report{};
     report_.view = view;
 
@@ -451,9 +452,9 @@ void CarSound::update(const CarSoundState& car, const SoundListener& listener, b
     const float speed = car.live ? car.speed : 0.0f;
     const float wind = car.live ? std::min(k.wind_gain * car.drag * speed * speed * (1.0f - k.wake * car.slipstream), k.wind_max) : 0.0f;
     const float wind_rpm = lerp_clamped(std::fabs(speed), k.wind_speed_lo, k.wind_speed_hi, k.wind_rpm_lo, k.wind_rpm_hi);
-    report_.engine_gain = g_engine * gain(SoundChannel::Engine) * float(engine_level_) / 64.0f;
-    report_.exhaust_gain = g_exhaust * gain(SoundChannel::Exhaust) * float(exhaust_level_) / 64.0f;
-    report_.wind_gain = g_engine * gain(SoundChannel::Wind) * wind;
+    report_.engine_gain = g_engine * gain(SoundChannel::Engine) * float(engine_level_) / 64.0f * volume[CarVolumes::Engine];
+    report_.exhaust_gain = g_exhaust * gain(SoundChannel::Exhaust) * float(exhaust_level_) / 64.0f * volume[CarVolumes::Exhaust];
+    report_.wind_gain = g_engine * gain(SoundChannel::Wind) * wind * volume[CarVolumes::Wind];
     report_.wind_rpm = wind_rpm;
     feed(engine_, car.rpm, report_.engine_gain, at_engine, doppler);
     feed(exhaust_, car.rpm, report_.exhaust_gain, at_exhaust, doppler);
@@ -463,7 +464,10 @@ void CarSound::update(const CarSoundState& car, const SoundListener& listener, b
     if (!effects_) return;
 
     // The turbo's spool and the gearbox's whine, at the engine.
-    report_.turbine = g_engine * gain(SoundChannel::Turbine) * float(car.live ? car.turbine_level : 0) / 128.0f;
+    const auto turbo = [&](SoundChannel c, float strength) {
+        return volume.turbo(gain(c) * strength, target ? t.view_gain(SoundView::InCarTarget, c) * strength : 0.0f);
+    };
+    report_.turbine = g_engine * turbo(SoundChannel::Turbine, float(car.live ? car.turbine_level : 0) / 128.0f);
     send(turbine_, turbine_fx_, report_.turbine, at_engine, float(car.turbine_pitch) / 6144.0f);
     {
         float level = 0, pitch = 1.0f;
@@ -475,7 +479,7 @@ void CarSound::update(const CarSoundState& car, const SoundListener& listener, b
             level = k.whine_gain_lo + (k.whine_gain_hi - k.whine_gain_lo) * x;
             pitch = k.whine_pitch_lo + k.whine_pitch_rate * std::fabs(car.shaft_speed);
         }
-        report_.whine = g_engine * t.gear_whine_gain(view, mix.whine_volume) * level;
+        report_.whine = g_engine * t.gear_whine_gain(view, mix.whine_volume) * level * volume[CarVolumes::Gearbox];
         send(whine_, whine_fx_, report_.whine, at_engine, doppler * pitch);
     }
 
@@ -483,7 +487,7 @@ void CarSound::update(const CarSoundState& car, const SoundListener& listener, b
     {
         const float level = car.live ? std::min(k.incar_gain * car.drag * speed * speed * (1.0f - k.wake * car.cabin_wake), k.incar_max) : 0.0f;
         const float pitch = lerp_clamped(std::fabs(speed), k.incar_speed_lo, k.incar_speed_hi, k.incar_pitch_lo, k.incar_pitch_hi);
-        const float rush = g_body * gain(SoundChannel::InCar) * level;
+        const float rush = g_body * gain(SoundChannel::InCar) * level * volume[CarVolumes::Wind];
         report_.cabin = t.prologue ? rush : ease(cabin_[0], rush);
         for (int i = 0; i < 2; ++i) send(cabin_[i], cabin_fx_[i], report_.cabin, at_body, doppler * pitch);
         const float flowing = !t.prologue && view == SoundView::InCarTarget && car.live && car.nitrous ? 1.0f : 0.0f;
@@ -527,7 +531,7 @@ void CarSound::update(const CarSoundState& car, const SoundListener& listener, b
         }
         for (int n = 0; n < kWheelNotes; ++n) {
             Loop& loop = wheels_[w][size_t(n)];
-            float v = g * level[n];
+            float v = g * level[n] * volume[n == OnRoad ? CarVolumes::Wind : CarVolumes::Tires];
             if (n > Rain && !t.prologue) v = ease(loop, v); // (the squeal, the roar and the rain follow at once)
             report_.wheel[w][size_t(n)] = v;
             send(loop, wheel_fx_[size_t(n)], v, at, pitch[n]);
@@ -536,9 +540,9 @@ void CarSound::update(const CarSoundState& car, const SoundListener& listener, b
 
     // Single notes.
     if (!car.live) return;
-    play_once(blow_off_fx_, gain(SoundChannel::BlowOff) * car.blow_off, g_engine, at_engine);
+    play_once(blow_off_fx_, turbo(SoundChannel::BlowOff, car.blow_off), g_engine, at_engine);
     if (target && car.contact > 0)
-        play_once(clash_fx_[size_t(std::clamp(car.contact_kind, 0, 2))], gain(SoundChannel::Clash) * car.contact * k.clash_scale, g_body, at_body);
+        play_once(clash_fx_[size_t(std::clamp(car.contact_kind, 0, 2))], gain(SoundChannel::Clash) * car.contact * k.clash_scale, g_body * volume[CarVolumes::Knocks], at_body);
     // The heartbeat (a car of category 3, the Nike One: 0x355868 each step, 0x355950 in the frame): a beat
     // whenever the phase passes 1, the phase rising (0.8 + 2.2 x) / 60 a step with x = |speed| / 66.67 m/s
     // (at most 1), at the strength 0.6 + 0.4 x at the body; heard from the car's own in-car view only.
@@ -561,14 +565,22 @@ void CarSound::update(const CarSoundState& car, const SoundListener& listener, b
             if (s == 1 || s == 10 || s == 11 || (s >= 2 && s <= 4) || s == 6 || s == 13 || s == 14) continue;
             if (wheel.landing >= 0.5f) landing = std::max(landing, std::min(wheel.landing, 1.0f));
         }
-        play_once(landing_fx_, landing * gain(SoundChannel::OnBound) * kLandingGain, g_body, at_body);
+        play_once(landing_fx_, landing * gain(SoundChannel::OnBound) * kLandingGain, g_body * volume[CarVolumes::Knocks], at_body);
     }
     // An afterfire: given, or as the car's flames start (the flame object's latch, stepped by the program's rule).
     flames_.step(car.shift_flame ? car.afterfire_chance : 0.0f);
+    // A tuned car's own bangs (sim_sound_state.cpp): each time its limiter cuts, and at a full throttle up-shift.
+    if (const auto [cut, shift] = bangs_.step(car); shift || cut) {
+        random_ = random_ * 1103515245u + 12345u;
+        // (each a little louder or softer than the last, so that a quick limiter does not sound like one record)
+        const float size = car.bang_size * (shift ? 1.25f : 1.0f) * (0.8f + 0.4f * float((random_ >> 18) & 255) / 255.0f);
+        if (shift || car.bang_flames) flames_.fire(size);
+        play_once(backfire_fx_[(random_ >> 16) & 1], kBackfire * size, g_exhaust * volume[CarVolumes::Bangs], at_exhaust);
+    }
     const bool flame = flames_.take_started() || car.afterfire;
     if (flame) {
         random_ = random_ * 1103515245u + 12345u;
-        play_once(backfire_fx_[(random_ >> 16) & 1], kBackfire, g_exhaust, at_exhaust);
+        play_once(backfire_fx_[(random_ >> 16) & 1], kBackfire, g_exhaust * volume[CarVolumes::Bangs], at_exhaust);
     }
 }
 

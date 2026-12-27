@@ -8,6 +8,7 @@
 #include "app/ui.h"
 #include "audio/audio_engine.h"
 #include "base/config.h"
+#include "gt4r/audio/car_volumes.h"
 #include "gt4r/app/benchmark.h"
 #include "gt4r/app/performance_hint.h"
 #include "gt4r/app/pipeline_warm.h"
@@ -19,6 +20,7 @@
 #include "gt4r/race/course_ahead.h"
 #include "gt4r/race/replay_effects.h"
 #include "gt4r/settings/run_mode.h"
+#include "gt4r/settings/monitor_span.h"
 #include "gt4r/settings/video.h"
 #include "input/input_manager.h"
 #include "render/detail_budget.h"
@@ -71,6 +73,8 @@ public:
     // narrower than 4:3, down to 1:1, the view keeping 4:3's width of the scene and the display's parts at the screen's corners.
     // Else the game's picture is never narrower than 4:3 (the menus' pages: bars above and below).
     virtual bool view_fills_narrow() const { return false; }
+    // Drawn on two monitors while the window covers them (App::span_monitors): each player's picture through App::begin_pane.
+    virtual bool spans_monitors() const { return false; }
     // A race's display under the menu layout's touch buttons (its pause, its replays): L1, SEL, START and R1 in one row at the top's
     // middle, clear of the display's place and best lap at the corners (a place the player gave them in [touch] stays theirs).
     virtual bool touch_top_row() const { return false; }
@@ -135,6 +139,14 @@ public:
     bool renderer_needs_restart() const { return video_.gpu != video_started_; }
     bool fullscreen() const;
     double refresh_rate() const; // the display's, 0 when it is not known
+    // The two-player race on two monitors ([video] split_screen = two_monitors; settings/monitor_span.h): the window without its
+    // borders over both, and back as it was. False when there is no such pair.
+    bool can_span_monitors() const;
+    bool span_monitors();
+    void end_span();
+    // What is drawn from here on goes to a player's monitor, laid out as a whole screen of its own (0, 0 at its top left).
+    void begin_pane(size_t player);
+    void end_pane();
     // "Display: ..." in the log (the window, the display's rate and the [video] settings) when it differs from the last one written:
     // at the start, after a setting changes and as a race starts (a window resized meanwhile).
     void log_display();
@@ -186,10 +198,16 @@ public:
         float music = 1.0f, effects = 1.0f;
         bool rear_cue = true;
         int interpolation = 0;                       // gt3r::VoiceMixer::Interpolation: 0 the console's Gaussian, 1 cubic, 2 sinc
+        audio::CarVolumes cars; // a race's, by kind
         int voices = gt3r::VoiceMixer::kVoices; // sounds at once: 46 as on the console, up to kMaxVoices
     };
     const Sound& sound_settings() const { return sound_settings_; }
     void set_sound(const Sound& s);
+    // The game's own language, as its menus last ran ("ES", "US", ...): the rows we add to Settings for the race's sound use it.
+    std::string game_language() const { return config_.get("menus", "language_seen").value_or(""); }
+    void see_game_language(const std::string& language) {
+        if (language != game_language()) config_.set("menus", "language_seen", language), save_config();
+    }
 
     // Ours: the player's own race music (audio/your_music.h). [music] folder: the music folder, by default the data folder's
     // music/ (made at the start); read at the start, when the game comes back to the foreground and when another is chosen.
@@ -422,6 +440,12 @@ private:
     gt3r::render::DetailBudget detail_;
     std::unique_ptr<gt3r::render::GammaPass> gamma_pass_;
     bool gamma_frame_ = false;
+    std::optional<settings::MonitorSpan> span_; // the window covers two monitors
+    struct {
+        bool fullscreen = false, maximized = false;
+        SDL_Rect at{};
+    } before_span_;
+    std::optional<settings::MonitorSpan> find_span() const;
     int fps_frames_ = 0;
     double fps_time_ = 0, fps_shown_ = 0;
     Uint64 fps_last_ = 0;
@@ -558,6 +582,17 @@ std::unique_ptr<Screen> make_settings_screen(App& app, int page = 0, const std::
 std::unique_ptr<Screen> make_touch_editor_screen();
 // The save editor (screen_save_editor.cpp): a saved game of the library by its card's folder (save/save_library.h), "" the list.
 std::unique_ptr<Screen> make_save_editor(App& app, const std::string& card = "");
+namespace menu { class Runtime; class Workshop; }
+// The race's sounds one by one (screen_car_volumes.cpp): the rows in Settings > Audio, the same on a page over the pause, and the
+// pause's hint of its button (Square).
+class PageRows;
+void car_volume_rows(App& app, PageRows& rows);
+std::unique_ptr<Screen> make_car_volumes_screen();
+void draw_car_volumes_hint(const App& app, gt3r::Ui& ui, float y);
+std::unique_ptr<Screen> make_battle_car_screen(App& app, menu::Runtime& menus, int player); // the 2 Player Battle's car built (screen_battle_car.cpp)
+std::unique_ptr<Screen> make_my_cars_screen(App& app, menu::Runtime& menus, int player);    // and the cars kept
+std::unique_ptr<Screen> make_workshop_screen(App& app, menu::Runtime& menus, std::shared_ptr<menu::Workshop> shop); // a car of its own, for nothing
+std::unique_ptr<Screen> make_workshop_screen(App& app, menu::Runtime& menus); // GT Auto's engine shop (screen_workshop.cpp)
 std::unique_ptr<Screen> make_database_screen(App& app); // the Car database (screen_database.cpp)
 std::unique_ptr<Screen> make_browser_screen(const std::string& open_path = "");
 // Developer tools' Car wheel texture choice: the cars whose showroom wheels keep their own texture in races.

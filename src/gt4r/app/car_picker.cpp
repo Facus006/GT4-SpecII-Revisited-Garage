@@ -723,8 +723,8 @@ private:
             hits_.add({x, 24, w, 18}, 100, t.id);
             x += w + 4;
         }
-        if (allowed_.size() < cars_->cars().size())
-            ui.text_right(ui.width() - 20, 29, "Only cars this lobby allows: ON", colors::kGood);
+        if (allowed_.size() < cars_->cars().size() && !o_.allowed_note.empty())
+            ui.text_right(ui.width() - 20, 29, o_.allowed_note, colors::kGood);
     }
     // A visible scroll line with big up/down buttons at its ends (touch/Android): the thumb
     // shows where in the list you are; tapping ^ / v pages it. `first`/`shown`/`total` are in

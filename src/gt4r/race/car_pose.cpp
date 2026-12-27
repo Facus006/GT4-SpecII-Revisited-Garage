@@ -37,7 +37,7 @@ Mat4 body_matrix(const CarState& s, const CarSpec& spec) {
 render::Vec3 drawn_hub(const CarState& s, const CarSpec& spec, int w) {
     const render::Vec3 c = v3(s.wheels[w].center);
     const int axle = w / 2;
-    if (!(spec.tire_top[axle] > 0)) return c;
+    if (!(spec.tire_top[axle] > 0) || spec.own_stance[axle]) return c;
     const Mat4 body = body_matrix(s, spec);
     const render::Vec3 origin{body.m[12], body.m[13], body.m[14]}, up = v3(s.up);
     const float over = render::dot(c - origin, up) - (spec.tire_top[axle] - spec.tire_radius[axle]);

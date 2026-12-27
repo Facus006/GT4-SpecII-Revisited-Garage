@@ -11,6 +11,7 @@
 #include <functional>
 
 #include <memory>
+#include <array>
 #include <optional>
 #include <string>
 #include <vector>
@@ -71,6 +72,16 @@ s64 car_face_wing(const LiveWidget& face);
 // The wheel fitted to the face's car: its garage car's record's active sheet +0xF0, a WHEEL part (db::PartId); -1: a mod
 // car's `[model] wheel`, else the car's own, or no garage car given.
 s64 car_face_wheel(const LiveWidget& face);
+// The settings sheet in use of the face's garage car (its `car_data`), 0x178 bytes; null: no garage car given.
+const u8* car_face_sheet(const LiveWidget& face);
+
+// A car standing side on in a page of ours (auto_shop.h; LiveWidget::stand): from its left, its wheels still on the ground and its body at
+// each axle's own height, in the page's 640 x 480 units; `sheet`, the settings sheet it is drawn with in place of its garage car's.
+struct CarStand {
+    std::array<u8, 0x178> sheet{};
+    float middle = 320, ground = 200, per_meter = 100; // the wheelbase's middle, the road, at the near wheels
+    bool side = true; // false: the sheet alone counts, the car stands as its face says
+};
 
 // Where the face's camera puts a point of the eye's space on the page (640 x 480 units): the
 // program's projection (0x217058) for the face's rectangle. The picture's middle is the

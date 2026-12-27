@@ -2,6 +2,7 @@
 
 // Gran Turismo 4's own routines of the race step (rules.h): the engine, clutch, gearbox and driveline.
 
+#include "gt4r/sim/launch.h"
 #include "gt4r/sim/car_layout.h"
 #include "gt4r/sim/rules.h"
 #include "gt4r/sim/rules_fuel.h"
@@ -25,6 +26,8 @@ struct EngineBlock {
     std::array<F, 2> turbo_rate;           // +0xEC
     std::array<F, 2> turbo_coef;           // +0xF4
     F boost_max;                           // +0xFC
+    Launch launch;                         // ours: the launch control (sim/launch.h)
+    s32 limiter_drop = 500;                // ours: how far under the limit the engine fires again (the program: 500 rpm)
 };
 constexpr u32 kEngineBlock = 0x134;
 

@@ -1,5 +1,7 @@
 #include "gt4r/race/car_spec.h"
 
+#include "gt4r/sim/wheel_size.h"
+
 #include <cstring>
 #include <algorithm>
 
@@ -73,6 +75,32 @@ CarSpec read_car_spec(db::SpecDb& db, const std::string& car) {
     }
     s.from_database = ok;
     return s;
+}
+
+void apply_wheel_size(CarSpec& s, const sim::Equipment& eq) {
+    const std::optional<sim::WheelSize> own = sim::WheelSize::read(eq.bytes.data());
+    if (!own) return;
+    for (int a = 0; a < 2; ++a) {
+        const sim::WheelSize::Axle& x = own->axle[a];
+        const float sold = s.tire_radius[a];
+        s.tire_width[a] = float(x.width_5) * 0.005f;
+        s.rim_radius[a] = x.rim_inches() * 0.0127f;
+        s.tire_radius[a] = s.rim_radius[a] + s.tire_width[a] * float(x.aspect_5) * 0.05f;
+        if (s.tire_radius[a] > sold) s.own_stance[a] = true;
+    }
+}
+
+void note_ride_height(CarSpec& s, const sim::Equipment& eq) {
+    for (u32 a = 0; a < 2; ++a)
+        if (const u16 mm = eq.h(a ? sim::Equipment::RideRear : sim::Equipment::RideFront); mm && float(mm) * 0.001f < s.ride_height[a] - 0.0005f) s.own_stance[a] = true;
+}
+
+std::string wheel_size_key(const sim::Equipment& eq) {
+    const std::optional<sim::WheelSize> own = sim::WheelSize::read(eq.bytes.data());
+    if (!own) return {};
+    std::string k = "size";
+    for (const sim::WheelSize::Axle& x : own->axle) k += "_" + std::to_string(x.width_5) + "_" + std::to_string(x.aspect_5) + "_" + std::to_string(x.rim_10);
+    return k;
 }
 
 std::optional<std::array<float, 4>> car_box(db::SpecDb& db, const std::string& car) {

@@ -91,6 +91,28 @@ bool CarPreview3D::draw(App& app, const std::string& label, int paint, const SDL
     return ready;
 }
 
+bool CarPreview3D::draw_side(App& app, const std::string& label, int paint, const unsigned char* sheet, const std::string& wheel, float x, float ground, float per_meter) {
+    if (label.empty() || !app.gpu() || !app.db()) return false;
+    if (!cars_) cars_ = std::make_unique<MenuCars>(app);
+    Slot& s = slot(0);
+    point(s, label, paint);
+    if (!s.face->stand) s.face->stand = std::make_shared<menu::CarStand>();
+    menu::CarStand& stand = *s.face->stand;
+    std::copy(sheet, sheet + stand.sheet.size(), stand.sheet.begin());
+    // (the whole 640 x 480 page at 3 / 4, its right side the page's)
+    constexpr float kScale = 0.75f, kLeft = 160;
+    stand.middle = (x - kLeft) / kScale, stand.ground = ground / kScale, stand.per_meter = per_meter / kScale;
+    std::vector<menu::Property>& p = s.face->data.properties;
+    std::erase_if(p, [](const menu::Property& q) { return q.name == "wheel"; });
+    if (!wheel.empty()) set_property(s.face->data, "wheel", "string", {wheel});
+    ++frame_;
+    cars_->begin_frame(frame_, frame_);
+    const bool ready = cars_->preload(label, paint);
+    cars_->draw(*s.face, nullptr, "", {0, 0, 640, 480}, {kLeft, 0, 480, 360}, 1.0f);
+    cars_->end_frame();
+    return ready;
+}
+
 void CarPreview3D::draw_grid(App& app, std::vector<Card>& cards) {
     for (Card& c : cards) c.modeled = false;
     if (cards.empty() || !app.gpu() || !app.db()) return;

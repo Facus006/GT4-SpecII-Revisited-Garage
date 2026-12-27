@@ -234,6 +234,8 @@ Session::Session(db::SpecDb& db, const Program& program, std::shared_ptr<const c
             r.x.aids.fuel = r.x.drive.fuel.fuel, r.x.aids.fuel_capacity = r.x.drive.fuel.capacity;
             rules::step_params(specs_[i], r); // (the step's own routines' words of the parameter block)
             gx_[i] = r.x;
+            gx_[i].drive.e.limiter_drop = specs_[i].tune.drop(); // (the engine shop's)
+            gx_[i].drive.e.launch.rpm = specs_[i].launch_rpm;
             layouts_[i] = r.layout;
             speed_tables_[i] = rules::speed_tables(program, r.x.steer.lean_row);
         } else { // Prologue's own spec and converter (rules_prologue.h build_car)
@@ -958,6 +960,13 @@ void Session::step_once(std::span<const race::CarInput> inputs, const Decider& d
             race.line_heading = line_heading_[i] ? *line_heading_[i] : F();
             tables_.pad.active_on = line_heading_[i] ? active_on_ : 0;
             rules::driver_input(c, g, l, tables_.pad, tables_.steer, race, hk, f);
+            if (Launch& a = g.drive.e.launch; a.rpm) { // (ours: the launch control, a player's own)
+                const Launch::State was = a.state;
+                const bool own_clutch = c.pedal.on != 0;
+                if (c.control != 0 || c.driver_kind != 0) a.state = Launch::Off;
+                else a.step(std::fabs(c.speed.host()) < 1.5f && c.hold == 0, c.brake_pedal.host(), c.throttle_pedal.host(), own_clutch, 1 - c.pedal.engage.host());
+                if (was == Launch::On && a.state != Launch::On) c.rev_limiter = 0; // (the engine is free again)
+            }
             rules::stop_count(c, g); // phase 6 (0x35D1D0)
         } else {
             if (decide) decide(i, in);

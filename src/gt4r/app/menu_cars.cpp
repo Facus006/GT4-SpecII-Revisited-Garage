@@ -7,6 +7,7 @@
 #include "gt4r/app/menu_face3d.h"
 #include "gt4r/formats/model/car_model.h"
 #include "gt4r/formats/model/mdls.h"
+#include "gt4r/menu/wheel_size_shop.h"
 #include "gt4r/menu/runtime.h"
 #include "gt4r/menu/stage_env.h"
 #include "gt4r/menu/stage_motion.h"
@@ -43,15 +44,19 @@ Vec3 apply(const Mat4& m, const Vec3& v, float w) {
             m.at(2, 0) * v.x + m.at(2, 1) * v.y + m.at(2, 2) * v.z + m.at(2, 3) * w};
 }
 
-// The car standing in the model's frame `model`: its axes and its wheels at rest, so that the
-// body is drawn with its origin (the middle of the wheelbase on its underside) at the frame's.
+// The car standing in the frame `ground`: its axes and its wheels at rest, so that the body is drawn with its origin (the
+// middle of the wheelbase on its underside) `ride` above the frame's; `tipped`: as far as its two axles' ride heights
+// differ, its wheels on the ground (as a race's car starts: sim/rules_start.cpp).
 // `hang`: how far each axle's wheels hang below the body (the jack's lift).
 // The stage's thrown shadow: how much lower each point of a throw lies per meter it stands above the floor, so that the depth
 // test keeps one surface over each point (Shadow::height_drop). The tallest body (about 1.5 m) spreads 0.22 mm, a tire 0.1 mm:
 // within the 0.25 mm between a layer's body and its tires and the 0.5 mm between layers.
 constexpr float kStageShadowDrop = 1.5e-4f;
 
-race::CarState rest_state(const Mat4& model, const race::CarSpec& spec, const std::array<float, 2>& hang = {0, 0}) {
+race::CarState rest_state(const Mat4& ground, const race::CarSpec& spec, float ride, bool tipped, const std::array<float, 2>& hang = {0, 0}) {
+    const Mat4 level = ground * render::translate({0, ride, 0});
+    const Mat4 model = tipped ? level * render::rotate_x(std::atan2(spec.ride_height[0] - spec.ride_height[1], spec.wheelbase)) : level;
+    const float middle = 0.5f * (spec.ride_height[0] + spec.ride_height[1]);
     race::CarState s;
     s.position = cv(apply(model, {0, 0, 0}, 1));
     s.right = cv(render::normalize(apply(model, {1, 0, 0}, 0)));
@@ -61,9 +66,18 @@ race::CarState rest_state(const Mat4& model, const race::CarSpec& spec, const st
         const int axle = w / 2;
         const float x = (w & 1) ? spec.half_track[axle] : -spec.half_track[axle];
         const float z = axle == 0 ? -spec.wheelbase / 2 : spec.wheelbase / 2;
-        s.wheels[w].center = cv(apply(model, {x, spec.tire_radius[axle] - spec.ride_height[axle] - hang[size_t(axle)], z}, 1));
+        s.wheels[w].center = cv(apply(level, {x, spec.tire_radius[axle] - (tipped ? middle : spec.ride_height[axle]) - hang[size_t(axle)], z}, 1));
     }
     return s;
+}
+
+// The settings sheet in use of the face's garage car (or the one a page of ours shows: CarStand).
+std::optional<sim::Equipment> garage_sheet(const menu::LiveWidget& face) {
+    const u8* sheet = menu::car_face_sheet(face);
+    if (!sheet) return std::nullopt;
+    sim::Equipment eq;
+    std::copy(sheet, sheet + sim::Equipment::kSize, eq.bytes.begin());
+    return eq;
 }
 
 } // namespace
@@ -167,10 +181,10 @@ void MenuCars::end_frame() {
     keep_cars();
 }
 
-MenuCars::Car* MenuCars::car(const std::string& code, int color, const std::string& wing, const std::string& fitted_wheel) {
+MenuCars::Car* MenuCars::car(const std::string& code, int color, const std::string& wing, const std::string& fitted_wheel, const sim::Equipment* size) {
     const std::string wheel = app_.db() ? race::mod_car_wheel(*app_.db(), code, fitted_wheel) : fitted_wheel;
     const bool per_pixel = app_.per_pixel_reflections(); // (a changed setting builds the car again)
-    const std::string key = code + "#" + std::to_string(color) + "#" + wing + "#" + wheel + (per_pixel ? "#p" : "");
+    const std::string key = code + "#" + std::to_string(color) + "#" + wing + "#" + wheel + (per_pixel ? "#p" : "") + (size ? "#" + race::wheel_size_key(*size) : "");
     std::unique_ptr<Car>& c = cars_[key];
     if (c) {
         c->used = shown_;
@@ -204,6 +218,7 @@ MenuCars::Car* MenuCars::car(const std::string& code, int color, const std::stri
     c = std::make_unique<Car>();
     c->asked = SDL_GetTicksNS(), c->used = shown_;
     c->waiting = true, c->code = code, c->color = color, c->wing = wing, c->wheel = wheel, c->per_pixel = per_pixel;
+    if (size) c->size = *size;
     return nullptr;
 }
 
@@ -228,6 +243,7 @@ void MenuCars::start(Car& c) {
         if (model == models_.end()) throw FormatError("no such car in the database");
         const std::string path = "car/menu/" + model->second;
         c.spec = race::read_car_spec(*db, code);
+        if (c.size) race::apply_wheel_size(c.spec, *c.size);
         const std::vector<u32> paints = race::car_paints(*db, code);
         race::CarVisual::Options o;
         o.reflection_by_draw = true;
@@ -775,8 +791,11 @@ void MenuCars::draw(const menu::LiveWidget& face, menu::Project* project, const 
         if (const s64 part = menu::car_face_wheel(face); part != db::kNoPart && db::part_table(part) == u32(db::PartTable::Wheel) && app_.db())
             if (const db::Labels* l = app_.db()->labels("WHEEL"))
                 if (const std::string* name = l->label(db::part_row_id(part))) wheel = *name;
-    std::string key = s.car_code + "#" + std::to_string(s.car_color) + "#" + wing + "#" + wheel + (app_.per_pixel_reflections() ? "#p" : "");
-    Car* c = car(s.car_code, s.car_color, wing, wheel);
+    // The garage car's own wheel size and ride height (its settings sheet in use): drawn as the car is, not as its model is sold.
+    const std::optional<sim::Equipment> sheet = garage_sheet(face);
+    const sim::Equipment* size = sheet && !race::wheel_size_key(*sheet).empty() ? &*sheet : nullptr;
+    std::string key = s.car_code + "#" + std::to_string(s.car_color) + "#" + wing + "#" + wheel + (app_.per_pixel_reflections() ? "#p" : "") + (size ? "#" + race::wheel_size_key(*size) : "");
+    Car* c = car(s.car_code, s.car_color, wing, wheel, size);
     if (!c)
         // Another paint, wing or wheel of the car the face shows: the face keeps showing the one it has until this one is ready.
         if (const auto it = faces_.find(&face); it != faces_.end() && it->second.car.compare(0, s.car_code.size() + 1, s.car_code + "#") == 0)
@@ -854,11 +873,30 @@ void MenuCars::draw(const menu::LiveWidget& face, menu::Project* project, const 
         sv.far = std::max(sv.far, 100.0f);
         proj = menu_face3d::projection_of(sv, at, page_part);
     }
-    const Mat4 placed = render::translate({m.cur[0], m.cur[1], z}) * render::rotate_z(m.cur_rz * kDeg) * render::rotate_x(m.cur_rx * kDeg) *
+    // A page of ours: the car from its left, far enough off to be all but flat, the near wheels at the stand's measure.
+    const menu::CarStand* const stand = face.stand && face.stand->side ? face.stand.get() : nullptr;
+    if (stand) {
+        fade = 0, lift = 0, shadow_opacity = -1;
+        const float away = 14, high = 1.3f, near_wheels = away - 0.5f * (c->spec.half_track[0] + c->spec.half_track[1]);
+        const float f = stand->per_meter * near_wheels, y = stand->ground - stand->per_meter * high;
+        eye = {-away, high, 0};
+        view = render::look_at(eye, {0, high, 0}, {0, 1, 0});
+        proj = render::frustum(-stand->middle / f, (640 - stand->middle) / f, (y - 480) / f, y / f, 1, 100);
+        s.mirror = false;
+    }
+    const Mat4 placed = stand ? render::translate({0, 0, 0}) : render::translate({m.cur[0], m.cur[1], z}) * render::rotate_z(m.cur_rz * kDeg) * render::rotate_x(m.cur_rx * kDeg) *
                         render::rotate_y(yaw * kDeg);
     // The model's origin is on the body's underside: the tires stand on y = 0 with the body
     // raised by its ride height (❓ judged from the pictures: the program's ShowRoomCar is not read).
-    const float ride = (c->spec.ride_height[0] + c->spec.ride_height[1]) / 2;
+    race::CarSpec spec = c->spec;
+    if (sheet) race::note_ride_height(spec, *sheet);
+    if (sheet)
+        for (u32 a = 0; a < 2; ++a)
+            if (const u16 mm = sheet->h(a == 0 ? sim::Equipment::RideFront : sim::Equipment::RideRear)) spec.ride_height[a] = float(mm) * 0.001f;
+    // (its body tipped as the two heights ask once they are not those it was sold with)
+    const bool tipped = stand || spec.ride_height[0] != c->spec.ride_height[0] || spec.ride_height[1] != c->spec.ride_height[1];
+    c->visual->set_ride_height(spec); // (cars of one model share it: set for each face's)
+    const float ride = (spec.ride_height[0] + spec.ride_height[1]) / 2;
     // On a jack (`lift`) the body is raised and each wheel hangs below it by the smaller of the lift
     // and its axle's travel (0x156950; the showroom car's suspension, 0x364B30): the wheels stay on
     // the ground until the lift exceeds their travel.
@@ -867,7 +905,7 @@ void MenuCars::draw(const menu::LiveWidget& face, menu::Project* project, const 
         const std::array<float, 2> travel = wheel_droop(s.car_code);
         for (size_t a = 0; a < 2; ++a) hang[a] = std::clamp(travel[a], 0.0f, lift);
     }
-    const race::CarState state = rest_state(placed * render::translate({0, ride + lift, 0}), c->spec, hang);
+    const race::CarState state = rest_state(placed, spec, ride + lift, tipped, hang);
 
     // The 2D renderer reads a view's picture when the frame is submitted, and a supersampled one
     // (render scale above 100%) is not kept once for each draw: the face's own view, drawn once
@@ -958,7 +996,7 @@ void MenuCars::draw(const menu::LiveWidget& face, menu::Project* project, const 
     const bool backdrop_pending = backdrop_drawn && stage_cmd; // (composited below, after stage_cmd is submitted)
     // The page's other models (loadModelSet: a mechanic, a shadow), moved by their motions.
     std::vector<render::DrawItem> sets;
-    if (!s.advanced && fade >= 0.02f) add_model_motions(f, s, m, project, page, placed, c->spec, fade, sets);
+    if (!s.advanced && fade >= 0.02f) add_model_motions(f, s, m, project, page, placed, spec, fade, sets);
     // A normal face's car fading in: the page as it is behind the face is read first, the car is drawn whole (at the
     // face's opacity alone), and what was behind is laid back over everything at 1 - the car's alpha, so the car fades in
     // as one body. The picture read back lies 2.5 pixels right and 5 lines down of the frame buffer's (640 x 448), so
@@ -1029,7 +1067,7 @@ void MenuCars::draw(const menu::LiveWidget& face, menu::Project* project, const 
     // leave once the lift exceeds their travel, so it is placed by the car standing on its wheels.)
     if (!stage_lights) {
         const size_t first = items_.size();
-        c->visual->add_shadow_items(items_, lift > 0 ? rest_state(placed * render::translate({0, ride, 0}), c->spec) : state);
+        c->visual->add_shadow_items(items_, lift > 0 ? rest_state(placed, spec, ride, tipped) : state);
         // Drawn before the car, as a car face's draw does (0x451A00 → 0x451D18, then the car): the shadow, writing no depth,
         // is then covered by the tires instead of laid over them after (the blended pass), which showed it hanging above
         // the floor across their bottoms.
@@ -1077,7 +1115,7 @@ void MenuCars::draw(const menu::LiveWidget& face, menu::Project* project, const 
                         flat.m = {1, 0, 0, 0, -l.x / l.y, -kStageShadowDrop, -l.z / l.y, 0, 0, 0, 1, 0, 0, height + 0.00025f, 0, 1};
                         for (int k4 = 0; k4 < 4; ++k4) {
                             const int axle = k4 / 2;
-                            const float width = c->spec.tire_width[axle], radius = c->spec.tire_radius[axle];
+                            const float width = spec.tire_width[axle], radius = spec.tire_radius[axle];
                             const course::Vec3 &right = state.right, &up = state.up, &ahead = state.forward, &at_w = state.wheels[k4].center;
                             Mat4 wheel;
                             wheel.m = {right.x * width,  right.y * width,  right.z * width,  0, up.x * radius, up.y * radius, up.z * radius, 0,

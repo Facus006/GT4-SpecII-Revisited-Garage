@@ -43,6 +43,7 @@
 #include "gt4r/menu/game_settings.h"
 #include "gt4r/menu/project.h"
 #include "gt4r/menu/race_natives.h"
+#include "gt4r/menu/battle_cars.h"
 #include "gt4r/menu/runtime.h"
 #include "gt4r/photo/photo_camera.h"
 #include "gt4r/menu/native.h"
@@ -625,6 +626,9 @@ private:
             // Select does the same as the button (where the page's scripts do nothing with it).
             if (player_ && keys_on && m.pressed(PadButton::Select) && select_is_ours()) return use_button(app);
             // The Options' tiles as ours (app/options_tiles.h), before the keys reach the page.
+            // (the game's language: "US" until the save is read, so once it has stayed the same for a while)
+            if (runtime_->language() != language_seen_) language_seen_ = runtime_->language(), language_frames_ = 0;
+            else if (++language_frames_ == 300) app.see_game_language(language_seen_);
             if (player_) options_tiles_.tidy(*runtime_);
             // A button configuration or the Screen page: its table is hidden (hide_key_table); Cross is the button in its place,
             // Triangle (and Square) the page's Cancel, back to the Options; nothing else reaches the page.
@@ -646,7 +650,14 @@ private:
                     }
             } else {
                 send_menu_directions(*runtime_, m, keys_on && !key_page);
-                for (const auto& [button, key] : keys)
+                if (runtime_->own_shown && runtime_->own_shown()) {
+                    // (GT Auto's pages of ours: Triangle leaves as everywhere, Square and Circle have uses of their own)
+                    for (auto [button, key] : keys) {
+                        if (button == PadButton::Square) key = menu::Key::Square;
+                        if (keys_on && m.pressed(button)) runtime_->key(key);
+                    }
+                    if (keys_on && m.pressed(PadButton::Circle)) runtime_->key(menu::Key::Circle);
+                } else for (const auto& [button, key] : keys)
                     if (keys_on && !typing_keys && m.pressed(button) && (!key_page || key == menu::Key::Cancel)) runtime_->key(key);
             }
             if (keys_on && typing_on_) typing_.step(*runtime_);
@@ -688,6 +699,12 @@ private:
                 cover(app, make_saves_screen(app, hooks));
                 return;
             }
+            // The 2 Player Battle's car to build, or the cars kept.
+            if (runtime_->battle)
+                if (const auto ask = runtime_->battle->take_asked())
+                    return cover(app, ask->page == menu::BattleCars::Ask::Mine ? make_my_cars_screen(app, *runtime_, ask->player) : make_battle_car_screen(app, *runtime_, ask->player));
+            // GT Auto's engine shop.
+            if (runtime_->take_workshop_asked()) return cover(app, make_workshop_screen(app, *runtime_));
             // The Status page's transfer asks which earlier game's save to take.
             if (std::optional<menu::TransferChoice> choice = menu::take_transfer_choice(*runtime_)) {
                 std::weak_ptr<int> life = life_;
@@ -1344,7 +1361,10 @@ private:
     }
 
     // The menus' pointer (menu_cursor.h).
-    void draw_cursor(float x, float scale) { cursor_.draw(*runtime_, *live_drawer_, x, scale); }
+    void draw_cursor(float x, float scale) {
+        if (runtime_->own_shown && runtime_->own_shown()) return; // (GT Auto's pages of ours point by themselves)
+        cursor_.draw(*runtime_, *live_drawer_, x, scale);
+    }
 
     std::vector<Entry> projects_;
     std::unique_ptr<menu::Project> project_;
@@ -1413,6 +1433,8 @@ private:
     u64 gate_start_ = 0, drawn_frame_ = 0, darkened_frame_ = 0;
     int project_sel_ = 0, page_sel_ = 0, state_ = 0;
     bool player_ = false; // the game itself
+    std::string language_seen_;
+    int language_frames_ = 0;
     OptionsTiles options_tiles_; // the Options' Screen and Settings tiles
     bool full_ = false, start_run_ = false, start_boot_ = false;
     std::string start_photo_, start_car_;

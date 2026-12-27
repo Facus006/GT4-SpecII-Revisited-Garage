@@ -702,7 +702,8 @@ car = ...                ; your car, its paint, tire (its tire kind; -1 the car'
   every car of it (dirt and snow courses put on theirs).
 - **2 Player Battle**: the course, each player's car, paint and driving options, the race on a split screen (one half above the
   other, or side by side: Settings > Display > **Two-player split**, beside the aspect ratio; side by side needs a picture of
-  16:9 or wider, and a narrower one keeps the halves one above the other) with its handicap, boost, tire damage and laps from the options, the
+  16:9 or wider, and a narrower one keeps the halves one above the other; **Two monitors** gives each player a whole monitor, two of the same size one above
+  the other or side by side, for the race alone, the window back as it was after it) with its handicap, boost, tire damage and laps from the options, the
   results, the replay. The second player's controller is the second one connected (Controls); without one, his keys of the
   keyboard. The first player's Start pauses.
 - **Options**: every page opens and keeps its values in the data folder; the laps, the units and

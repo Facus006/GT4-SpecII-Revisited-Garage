@@ -166,6 +166,14 @@ bool set_car(Database& d, CarRecord& r, const std::string& label, int paint);
 void entry_from_record(Database& d, GarageEntry& e);
 // A car's handle from a garage place: the record when it has one, else built from the entry.
 std::shared_ptr<CarHandle> car_from_entry(Database& d, GameState& s, int slot, bool refer);
+// For the engine shop (workshop.h): the parts that fit a car ({part code, category}), a part on all of a record's sheets with its
+// settings' defaults (~0: none; `category` >= 0 owned from now on), and a part's price in the tune shops (0: none).
+std::vector<std::pair<u64, int>> car_part_list(Database& d, const std::string& label);
+// Ours: a suspension whose height can be set takes any height from the one to the other (mm), whatever its row's own limits: on GT Auto's
+// page (auto_shop.cpp), on the settings' page and in the save editor.
+constexpr int kLowestRide = 5, kHighestRide = 350;
+void fit_part(Database& d, CarRecord& r, int type, u64 code, int category);
+int part_shop_price(Database& d, int type, u64 code);
 // The figures of a record's current sheet: power (PS x 100), torque (kgf m x 100), weight.
 void car_figures(Database& d, const CarRecord& r, s32& power100, s32& torque100, s32& weight);
 // A used car's condition from its odometer (0x440F78).

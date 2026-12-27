@@ -21,6 +21,7 @@
 //                               non-zero byte at +9) and the MUFFLER row's byte at +6 (0..3)
 
 #include "audio/surround_cue.h"
+#include "gt4r/audio/car_volumes.h"
 #include "gt4r/audio/layer_player.h"
 #include "gt4r/audio/race_tables.h"
 #include "gt4r/audio/sound_driver.h"
@@ -127,6 +128,11 @@ struct CarSoundState {
     // 0.1 a flame starts when a random number under 1 falls under it.
     bool shift_flame = false;
     float afterfire_chance = 0;
+    // Ours, a car tuned at GT Auto's engine shop: its limiter cuts on the throttle (each time it comes on, a bang), a full throttle
+    // up-shift's bang this step, their strength (1 a stage 3 kit's) and whether they show.
+    bool limiter_bangs = false, limiter_on = false, shift_bang = false, bang_flames = false, flat_out = false;
+    float bang_size = 1;
+    int gear = 0;
     float contact = 0;                  // the strongest contact this step, 0..1 (under 0.2: none)
     int contact_kind = 0;               // 0, 1, 2: which of the three contact sounds
     std::array<WheelSoundState, 4> wheels{}; // front left, front right, rear left, rear right
@@ -184,6 +190,8 @@ struct RaceMix {
     RaceSoundTables tables = RaceSoundTables::flat();
     OutputMode mode = OutputMode::Stereo;
     float master = 1.0f; // the race's effects level: the option x the mix table's x any fade
+    CarVolumes volumes; // the player's (ours)
+    bool rivals = false; // a car of the race is followed: the others are its rivals
     int whine_volume = RaceSoundTables::kWhineNormal; // Spec II's Transmission volume option (RaceSoundTables::whine_gain)
 };
 
@@ -203,6 +211,24 @@ Placement place_sound(const RaceSoundTables::Mic& mic, float x, float z, bool cu
 // "ENGN" banks read and parsed, by path (nullptr: none on the disc, or bad): a race's cars share the wind's and often an
 // engine's.
 using EngineBanks = std::map<std::string, std::shared_ptr<const gt3r::sound::EngineBank>>;
+
+// When a tuned car bangs: each time its limiter comes on, and at the end of an up-shift with the throttle flat from the change on.
+struct TuneBangs {
+    struct Now {
+        bool cut = false, shift = false;
+    };
+    Now step(const CarSoundState& car) {
+        if (car.gear != gear_) up_ = gear_ > 0 && car.gear > gear_, gear_ = car.gear;
+        up_ = up_ && car.flat_out;
+        const Now now{car.limiter_bangs && car.limiter_on && !on_, car.shift_bang && up_};
+        on_ = car.limiter_on;
+        return now;
+    }
+
+private:
+    bool on_ = false, up_ = false;
+    int gear_ = 0;
+};
 
 class CarSound {
 public:
@@ -285,6 +311,7 @@ private:
     std::shared_ptr<EngineBanks> banks_;
     bool wind_tried_ = false, resolved_ = false;
     int engine_level_ = 0, exhaust_level_ = 0;
+    TuneBangs bangs_;
     race::ExhaustFlames flames_; // the afterfire's flames: the sound's moment and what the race draws
     u32 random_ = 0x2545F491;
     int heart_count_ = 0;

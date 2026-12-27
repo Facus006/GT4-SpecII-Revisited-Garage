@@ -9,6 +9,7 @@
 //   stretch_images_to_16_9 = auto ; auto (on while an enabled mod has pictures squeezed for it) | on | off: a mod's pictures
 //                            ; drawn narrow for a TV that stretches the console's picture to 16:9, each drawn 4/3 wider
 //   split_screen = stacked   ; stacked | side_by_side: a two-player race's halves (side by side needs a picture of 16:9 or wider)
+//                            ; | two_monitors | two_monitors_swapped: a monitor a player (two of one size; else stacked)
 //   vsync = on               ; on | off
 //   limit_60fps = off        ; on: displays faster than 60 Hz get about 60 frames a second
 //   show_fps = off           ; on: the frames drawn a second in the top left corner
@@ -118,6 +119,9 @@ struct Video {
     gt3r::platform::Aspect aspect = gt3r::platform::Aspect::Fill; // (16:9 and 4:3 are the player's choices)
     // A two-player race's halves: one above the other, or side by side (a picture narrower than 16:9: above each other all the same).
     bool split_side_by_side = false;
+    // A whole monitor a player (App::span_monitors), before the halves: the first player on the upper or the left one, or swapped.
+    enum class SplitMonitors { Off, On, Swapped } split_monitors = SplitMonitors::Off;
+    int split_choice() const { return split_monitors == SplitMonitors::On ? 2 : split_monitors == SplitMonitors::Swapped ? 3 : split_side_by_side ? 1 : 0; }
     Gpu gpu = Gpu::Automatic;
 
     bool operator==(const Video&) const = default;

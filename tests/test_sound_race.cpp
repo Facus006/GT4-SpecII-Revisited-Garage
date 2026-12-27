@@ -21,7 +21,9 @@
 #include "gt4r/formats/db/specdb.h"
 #include "gt4r/sim/program.h"
 #include "gt4r/sim/rules_feel.h"
+#include "gt4r/sim/pit_tires.h"
 #include "gt4r/sim/session.h"
+#include "gt4r/sim/wheel_size.h"
 #include "vfs/vfs.h"
 
 #include <algorithm>
@@ -1383,4 +1385,81 @@ TEST(sound_race_bspec_effects_on_disc) {
         s.advance_seconds(0.5);
         CHECK(audio::measure(s.pcm).peak > 500);
     }
+}
+
+// Ours: each kind of a car's sound at the level Settings gives it (audio/car_volumes.h). A tuned Supra with the fully adjustable
+// gearbox flat out against its limiter: each kind alone is heard, none is silence, and each follows its own slider.
+TEST(car_volumes_each_kind) {
+    using V = audio::CarVolumes;
+    Disc* disc = nullptr;
+    for (const auto& d : test::discs())
+        if (!disc && d->info().game == Game::GT4 && sim::Program::load(*d).known()) disc = d.get();
+    if (!disc) SKIP("no Gran Turismo 4 disc");
+    gt3r::Vfs vfs(&disc->volume());
+    const auto read = [&](const std::string& path) { return vfs.read(path); };
+    db::SpecDb db(read, [&](const std::string& dir) { return vfs.list_dir(dir); }, "american");
+    const Bytes data = *vfs.read("crs/tsukuba");
+    std::optional<course::Runway> road = course::course_road(course::CourseFile::parse(data), data);
+    const sim::Program program = sim::Program::load(*disc);
+    std::vector<sim::Entry> e(1);
+    CHECK(road && sim::stock_car(db, program, "supra_30gt_turbo_a_88", e[0].equipment));
+    const auto parts = sim::fitting_parts(read, db, e[0].equipment.part(sim::Equipment::Car));
+    e[0].equipment.set_part(sim::Equipment::TurbineKit, sim::fitting_part(parts, 14, 3));
+    e[0].equipment.set_part(sim::Equipment::Gear, sim::fitting_part(parts, 11, 3));
+    sim::OwnSetup own;
+    own.tune = sim::EngineTune{60, 6, 2, true}, own.write(e[0].equipment.bytes.data());
+    e[0].automatic = false;
+    sim::Session s(db, program, std::make_shared<const course::Runway>(std::move(*road)), e, sim::course_row(db, "tsukuba"));
+    auto mix = std::make_shared<audio::RaceMix>();
+    mix->tables = tables_of(*disc);
+    std::vector<audio::CarSoundState> run;
+    std::vector<race::CarState> cars;
+    for (int i = 0; i < 60 * 12; ++i) {
+        const float t = float(s.time());
+        race::CarInput in;
+        in.throttle = t < 0 || (t > 9 && t < 9.5f) ? 0.0f : 1.0f, in.shift_up = t >= 7 && t < 7.05f, in.steer = t > 5 && t < 9 ? 0.6f : 0.0f;
+        s.step_once({&in, 1});
+        if (t > 0) run.push_back(audio::sound_state(s, 0, &mix->tables)), cars.push_back(s.cars()[0]);
+    }
+    auto library = std::make_shared<audio::SoundLibrary>(vfs);
+    const auto heard = [&](const V& v, audio::SoundListener::Kind view, bool rival, std::vector<s16>* pcm = nullptr) {
+        audio::OfflineSound out;
+        audio::CarSound car(vfs, out.mixer(), &out.driver(), library);
+        mix->volumes = v, mix->rivals = true, mix->master = 115.0f / 128.0f * library->levels().level(1, sound::VolumeTable::Race);
+        car.set_mix(mix);
+        car.load(e[0].equipment);
+        for (size_t i = 0; i < run.size(); ++i) car.update(run[i], audio::listener_at(cars[i], view), !rival), out.advance(1);
+        if (pcm) *pcm = out.pcm;
+        return audio::measure(out.pcm);
+    };
+    {
+        using W = audio::SoundView;
+        int spool = 0, blows = 0;
+        float blow = 0;
+        for (const auto& r : run) spool = std::max(spool, r.turbine_level), blows += r.blow_off > 0, blow = std::max(blow, r.blow_off);
+        for (W w : {W::InCarTarget, W::ChaseTarget, W::ChaseOther, W::Other})
+            std::printf("  view %d: turbine %.3f blow-off %.3f\n", int(w), double(mix->tables.view_gain(w, audio::SoundChannel::Turbine)), double(mix->tables.view_gain(w, audio::SoundChannel::BlowOff)));
+        std::printf("  spool up to %d, %d blow-offs up to %.2f\n", spool, blows, double(blow));
+    }
+    V none;
+    none.level.fill(0);
+    none.level[V::Rivals] = 1;
+    using K = audio::SoundListener::Kind;
+    CHECK(heard(none, K::Chase, false).peak == 0);
+    for (K view : {K::Chase, K::InCar}) {
+        std::printf("  %s\n", view == K::Chase ? "from behind" : "in the car");
+        for (size_t k = 0; k < V::Rivals; ++k) {
+            V one = none, half = none, twice = none;
+            one.level[k] = 1, half.level[k] = 0.5f, twice.level[k] = V::kRows[k].most;
+            const audio::Level a = heard(one, view, false), h = heard(half, view, false), t = heard(twice, view, false);
+            std::printf("    %-12s 100%%: peak %5d rms %.4f, 50%%: rms %.4f, most: peak %5d rms %.4f (clipped %zu)\n", V::kRows[k].key, a.peak, a.rms, h.rms, t.peak, t.rms, t.clipped);
+            if (k == V::Knocks) continue; // (nothing is hit)
+            CHECK(t.rms > a.rms && (h.rms < a.rms || (k == V::Turbo && view == K::Chase && a.peak == 0))); // (the game mutes the turbo from behind)
+        }
+    }
+    const audio::Level all = heard(V{}, K::Chase, false), rival = heard(V{}, K::Chase, true);
+    V quiet;
+    quiet.level[V::Rivals] = 0;
+    std::printf("  all: peak %d rms %.4f clipped %zu; as a rival rms %.4f\n", all.peak, all.rms, all.clipped, rival.rms);
+    CHECK(heard(quiet, K::Chase, true).peak == 0 && heard(quiet, K::Chase, false).rms == all.rms && rival.rms > 0);
 }

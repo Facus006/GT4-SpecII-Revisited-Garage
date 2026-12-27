@@ -33,11 +33,11 @@ namespace gt4r {
 
 namespace {
 
-float level_of(const gt3r::IniDocument& c, const char* key, float otherwise) {
+float level_of(const gt3r::IniDocument& c, const char* key, float otherwise, float most = 1.0f) {
     const std::optional<std::string> v = c.get("audio", key);
     if (!v) return otherwise;
     const float f = std::strtof(v->c_str(), nullptr);
-    return std::isfinite(f) ? std::clamp(f, 0.0f, 1.0f) : otherwise;
+    return std::isfinite(f) ? std::clamp(f, 0.0f, most) : otherwise;
 }
 
 std::string two_digits(float v) {
@@ -54,6 +54,9 @@ void App::load_settings() {
     sound_settings_.device = config_.get("audio", "device").value_or("");
     sound_settings_.music = level_of(config_, "music_volume", sound_settings_.music);
     sound_settings_.effects = level_of(config_, "effects_volume", sound_settings_.effects);
+    for (size_t k = 0; k < audio::CarVolumes::kKinds; ++k)
+        sound_settings_.cars.level[k] = level_of(config_, audio::CarVolumes::kRows[k].key, 1.0f, audio::CarVolumes::kRows[k].most);
+    audio::car_volumes() = sound_settings_.cars;
     sound_settings_.rear_cue = gt3r::to_lower(config_.get("audio", "rear_cue").value_or("on")) != "off";
     {
         const std::string i = gt3r::to_lower(config_.get("audio", "interpolation").value_or(""));
@@ -153,7 +156,7 @@ void App::set_video(const settings::Video& v) {
     video_ = v;
     video_.save(config_);
     save_config();
-    if (v.fullscreen != was.fullscreen && !scripted_ && !gt3r::platform::is_mobile() && fullscreen() != v.fullscreen) SDL_SetWindowFullscreen(window_, v.fullscreen);
+    if (v.fullscreen != was.fullscreen && !span_ && !scripted_ && !gt3r::platform::is_mobile() && fullscreen() != v.fullscreen) SDL_SetWindowFullscreen(window_, v.fullscreen);
     if (v.vsync != was.vsync && !run_.windowless) SDL_SetRenderVSync(renderer_, v.vsync ? 1 : 0);
     if (v.limit_60fps != was.limit_60fps) apply_frame_limit();
     if (v.msaa != was.msaa) apply_msaa(msaa());
@@ -268,17 +271,102 @@ void App::layout_ui(bool game, bool view) {
 #if GT3R_XR
     if (xr_) SDL_GetCurrentRenderOutputSize(renderer_, &pw, &ph); // (the canvas stands in for the window)
 #endif
-    const int w = game ? settings::picture_width(video_.aspect, pw, ph, view) : Ui::kWidth;
+    // Two monitors: the picture is the window's round both, each player's part laid out by itself (begin_pane).
+    const bool panes = span_ && game && !screens_.empty() && screens_.back()->spans_monitors();
+    const int w = panes ? span_->whole_w : game ? settings::picture_width(video_.aspect, pw, ph, view) : Ui::kWidth;
+    const int h = panes ? span_->whole_h : Ui::kHeight, shown_w = panes ? span_->pane_w : w;
     int cur_w = 0, cur_h = 0;
     SDL_RendererLogicalPresentation mode = SDL_LOGICAL_PRESENTATION_DISABLED;
     SDL_GetRenderLogicalPresentation(renderer_, &cur_w, &cur_h, &mode);
-    if (cur_w != w || cur_h != Ui::kHeight || mode != SDL_LOGICAL_PRESENTATION_LETTERBOX)
-        SDL_SetRenderLogicalPresentation(renderer_, w, Ui::kHeight, SDL_LOGICAL_PRESENTATION_LETTERBOX);
-    if (ui_) ui_->set_layout(float(w), float(Ui::kHeight), {0, 0, float(w), float(Ui::kHeight)}, false);
+    if (cur_w != w || cur_h != h || mode != SDL_LOGICAL_PRESENTATION_LETTERBOX)
+        SDL_SetRenderLogicalPresentation(renderer_, w, h, SDL_LOGICAL_PRESENTATION_LETTERBOX);
+    if (ui_) ui_->set_layout(float(shown_w), float(Ui::kHeight), {0, 0, float(shown_w), float(Ui::kHeight)}, false);
     if (touch_ui_) touch_.controls().set_game_area(float(w), float(Ui::kHeight)); // (the on-screen controls lay out beside it)
-    game_area::set_width(float(w));
+    game_area::set_width(float(shown_w));
     shape::g_widen = stretches_16_9(); // (mods' pictures drawn narrow for a 16:9 TV drawn wider)
 }
+
+// --- two monitors ---
+
+std::optional<settings::MonitorSpan> App::find_span() const {
+    if (!window_ || scripted_ || run_.windowless || gt3r::platform::is_mobile() || video_.split_choice() < 2) return std::nullopt;
+#if GT3R_XR
+    if (xr_) return std::nullopt;
+#endif
+    int n = 0;
+    SDL_DisplayID* ids = SDL_GetDisplays(&n);
+    const SDL_DisplayID here = SDL_GetDisplayForWindow(window_);
+    std::vector<settings::MonitorRect> at;
+    size_t current = 0;
+    for (int i = 0; ids && i < n; ++i) {
+        SDL_Rect r{};
+        if (!SDL_GetDisplayBounds(ids[i], &r)) continue;
+        if (ids[i] == here) current = at.size();
+        at.push_back({r.x, r.y, r.w, r.h});
+    }
+    SDL_free(ids);
+    return settings::span_displays(at, current, video_.split_monitors == settings::Video::SplitMonitors::Swapped);
+}
+
+bool App::can_span_monitors() const { return span_ || find_span(); }
+
+bool App::span_monitors() {
+    if (span_) return true;
+    const std::optional<settings::MonitorSpan> s = find_span();
+    if (!s) {
+        if (video_.split_choice() >= 2) LOG_WARN("Two monitors: no second display of the same size next to the game's: the halves share the window");
+        return false;
+    }
+    // The window as it is now, to put back (a full-screen or maximized one's own place under it).
+    before_span_.fullscreen = fullscreen();
+    span_ = s; // (from here on the window's full-screen events are ours: App::event)
+    if (before_span_.fullscreen) SDL_SetWindowFullscreen(window_, false), SDL_SyncWindow(window_);
+    before_span_.maximized = (SDL_GetWindowFlags(window_) & SDL_WINDOW_MAXIMIZED) != 0;
+    if (before_span_.maximized) SDL_RestoreWindow(window_), SDL_SyncWindow(window_);
+    SDL_GetWindowPosition(window_, &before_span_.at.x, &before_span_.at.y);
+    SDL_GetWindowSize(window_, &before_span_.at.w, &before_span_.at.h);
+    SDL_SetWindowBordered(window_, false);
+    SDL_SetWindowPosition(window_, s->window.x, s->window.y);
+    SDL_SetWindowSize(window_, s->window.w, s->window.h);
+    SDL_SetWindowAlwaysOnTop(window_, true); // (over the taskbar; not while another window has the focus: App::event)
+    SDL_SyncWindow(window_);
+    int x = 0, y = 0, w = 0, h = 0;
+    SDL_GetWindowPosition(window_, &x, &y), SDL_GetWindowSize(window_, &w, &h);
+    LOG_INFO("Two monitors: window %dx%d at %d,%d (asked %dx%d at %d,%d); player 1 at %d,%d, player 2 at %d,%d", w, h, x, y, s->window.w, s->window.h, s->window.x, s->window.y,
+             s->display[0].x, s->display[0].y, s->display[1].x, s->display[1].y);
+    if (w < s->window.w || h < s->window.h) {
+        LOG_WARN("Two monitors: the system did not let the window cover both");
+        end_span();
+        return false;
+    }
+    reset_dynamic_scale();
+    apply_frame_limit();
+    return true;
+}
+
+void App::end_span() {
+    if (!span_ || !window_) return;
+    if (renderer_) end_pane();
+    SDL_SetWindowAlwaysOnTop(window_, false);
+    SDL_SetWindowBordered(window_, true);
+    SDL_SetWindowSize(window_, before_span_.at.w, before_span_.at.h);
+    SDL_SetWindowPosition(window_, before_span_.at.x, before_span_.at.y);
+    if (before_span_.maximized) SDL_MaximizeWindow(window_);
+    if (before_span_.fullscreen) SDL_SetWindowFullscreen(window_, true);
+    SDL_SyncWindow(window_);
+    span_.reset();
+    reset_dynamic_scale();
+    apply_frame_limit();
+}
+
+void App::begin_pane(size_t player) {
+    if (!span_) return;
+    const settings::MonitorRect& p = span_->pane[player & 1];
+    const SDL_Rect at{p.x, p.y, p.w, p.h};
+    SDL_SetRenderViewport(renderer_, &at);
+}
+
+void App::end_pane() { SDL_SetRenderViewport(renderer_, nullptr); }
 
 // The window clear of a phone's display cutout and rounded corners (window units): where the on-screen controls go. SDL's own safe
 // area counts the system's gesture bands too, so the cutout comes from the activity where it can be read.
@@ -409,6 +497,11 @@ void App::set_sound(const Sound& s) {
     else config_.set("audio", "device", s.device);
     config_.set("audio", "music_volume", two_digits(s.music));
     config_.set("audio", "effects_volume", two_digits(s.effects));
+    for (size_t k = 0; k < audio::CarVolumes::kKinds; ++k) {
+        const char* const key = audio::CarVolumes::kRows[k].key;
+        if (const float v = s.cars.level[k]; v == 1.0f) config_.remove("audio", key);
+        else config_.set("audio", key, two_digits(v));
+    }
     config_.set("audio", "rear_cue", s.rear_cue ? "on" : "off");
     static const char* kInterp[] = {"gaussian", "cubic", "sinc"};
     config_.set("audio", "interpolation", kInterp[std::clamp(s.interpolation, 0, 2)]);
@@ -418,6 +511,7 @@ void App::set_sound(const Sound& s) {
 }
 
 void App::apply_sound() {
+    audio::car_volumes() = sound_settings_.cars;
     if (!audio_) return;
     if (audio_->output_device() != sound_settings_.device) audio_->set_output_device(sound_settings_.device);
     audio_->set_music_volume(recorder_ ? 0.0f : sound_settings_.music); // (a recording has no music: video_recorder.h)

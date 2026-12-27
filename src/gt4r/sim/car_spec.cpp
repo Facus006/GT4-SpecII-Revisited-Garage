@@ -1,6 +1,7 @@
 // The spec builder: docs/specs/physics.md "The spec". Each helper is the program's routine named at
 // it; R is the part's row, E the equipment, S the spec.
 
+#include "gt4r/sim/wheel_size.h"
 #include "gt4r/sim/car_spec.h"
 
 #include "gt4r/sim/convert_prologue.h"
@@ -176,6 +177,9 @@ void builder(db::SpecDb& db, const Program& program, const Equipment& eq, Spec& 
     }
     tires(db, s, front_tire, 0, eq.grip_front);
     tires(db, s, rear_tire, 1, eq.grip_rear);
+    if (const std::optional<WheelSize> own = WheelSize::read(eq.bytes.data())) // (the size chosen at GT Auto for this car: wheel_size.h)
+        for (u32 a = 0; a < 2; ++a)
+            s.set_b(0x1CA + a, own->axle[a].rim_10), s.set_b(0x1CC + a, own->axle[a].aspect_5), s.set_b(0x1C8 + a, own->axle[a].width_5);
     if (has(E::Lightweight)) { // 0x4427B8
         const Row r = row(E::Lightweight);
         s.set_h(0x20, u32(int(s.sh(0x20)) * int(r.h(0)) / 1000)), scale_b(s, 0x24, r.b(5));
@@ -296,6 +300,38 @@ void builder(db::SpecDb& db, const Program& program, const Equipment& eq, Spec& 
     for (u32 i = s.b(0xBF); i < 16; ++i) s.set_b(0xC0 + i, 0xFF), s.set_h(0xD8 + 2 * i, 0);
     s.set_b(0x07, eq.b(E::PowerPct)), s.set_b(0x08, eq.b(E::WeightPct));
     if (eq.h(E::OutputFactor) != 0) s.set_h(0x108, eq.h(E::OutputFactor));
+    // The engine shop's tune.
+    s.tune = OwnSetup::read(eq.bytes.data()).tune;
+    if (has(E::Computer)) s.launch_rpm = s.tune.launch_100 * 100;
+    constexpr u32 kTurbineStage = 0x08; // (a TURBINEKIT row's category: 0 as sold, 1 .. 4 the stages, 5 the maker's own)
+    if (const Row kit = row(E::TurbineKit); kit.found && kit.b(kTurbineStage) >= 1 && kit.b(kTurbineStage) <= 4) s.turbo_stage = kit.b(kTurbineStage);
+    if (const u32 n = s.b(0xBF); s.tune.rev_100 != 0 && n >= 2 && n <= 24) {
+        const int last = s.b(0xC0 + n - 1), was = std::max(s.b(0xBD) ? int(s.b(0xBD)) : last, int(s.b(0xBE)) + 2), now = std::max<int>(s.tune.rev_100, s.b(0xC0) + 5);
+        // The up-shift goes with the limit (the converter keeps the limit 200 rpm over it).
+        s.set_b(0xBE, u32(std::clamp(int(s.b(0xBE)) + now - was, int(s.b(0xC0)) + 2, now - 2)));
+        s.set_b(0xBD, u32(now));
+        // Past the curve's last point the program holds its torque: a limit moved up gets a point where the engine is out of breath
+        // (its power falling as the speed ratio's 1.5th power), so that revs alone make none.
+        if (now > last && now > was && n < 23) {
+            // (The parts' two factors, +0x10C at the first point and +0x10A at the last, go over the curve's whole length: the points
+            // there are take the words that keep their torque on the longer one.)
+            const float lo = s.b(0x10C) ? float(s.b(0x10C)) * 0.01f : 1.0f, hi = s.h(0x10A) ? float(s.h(0x10A)) * 0.001f : 1.0f;
+            const float x0 = float(s.b(0xC0));
+            const auto factor = [&](int rpm, int end) { return lo + (hi - lo) * (float(rpm) - x0) / (float(end) - x0); };
+            const auto word = [&](float torque, int rpm) { return u32(std::clamp<long>(std::lround(torque / factor(rpm, now)), 1, 65534)); };
+            if (s.h(0xD8 + 2 * (n - 1)) == 0) s.set_h(0xD8 + 2 * (n - 1), s.h(0xD8 + 2 * (n - 2))); // (as the converter does)
+            const float torque = float(s.h(0xD8 + 2 * (n - 1))) * factor(last, last);
+            for (u32 i = 0; i < n; ++i) {
+                const int rpm = s.b(0xC0 + i);
+                if (const u32 t = s.h(0xD8 + 2 * i); t != 0) s.set_h(0xD8 + 2 * i, word(float(t) * factor(rpm, last), rpm));
+            }
+            u32 k = n;
+            const auto point = [&](int rpm, float t) { s.set_b(0xC0 + k, u32(rpm)), s.set_h(0xD8 + 2 * k, word(t, rpm)), ++k; };
+            if (was > last) point(was, torque); // (up to its own limit as it was)
+            point(now, torque * std::pow(float(std::max(last, was)) / float(now), 2.5f));
+            s.set_b(0xBF, k);
+        }
+    }
 }
 
 } // namespace
@@ -326,7 +362,7 @@ u8 aid_switches(Spec& s, const Program& program, bool asm_on, bool tcs_on, bool 
 }
 
 void build_spec(db::SpecDb& db, const Program& program, const Equipment& eq, int course_kind, Spec& s) {
-    s.bytes.fill(0);
+    s = Spec{};
     builder(db, program, eq, s);
     // 0x3F3B68's fix-ups.
     s.set_b(0x00, 2);

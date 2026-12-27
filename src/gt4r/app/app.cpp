@@ -1128,20 +1128,22 @@ SDL_AppResult App::event(const SDL_Event& e) {
 #if GT3R_XR
     if (xr_ && e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_F9 && !e.key.repeat) xr_->recenter(); // (Recenter view)
 #endif
-    if (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_F11 && !e.key.repeat) {
+    if (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_F11 && !e.key.repeat && !span_) {
         settings::Video v = video_;
         v.fullscreen = !fullscreen();
         video_.fullscreen = fullscreen();
         set_video(v);
     }
     // Full screen entered or left another way (macOS's green button, the window manager): kept too.
-    if ((e.type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN || e.type == SDL_EVENT_WINDOW_LEAVE_FULLSCREEN) && !scripted_) {
+    if ((e.type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN || e.type == SDL_EVENT_WINDOW_LEAVE_FULLSCREEN) && !scripted_ && !span_) {
         if (const bool on = e.type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN; video_.fullscreen != on) {
             settings::Video v = video_;
             v.fullscreen = on;
             set_video(v);
         }
     }
+    // (Over two monitors: above the taskbar only while the game has the focus.)
+    if (span_ && (e.type == SDL_EVENT_WINDOW_FOCUS_GAINED || e.type == SDL_EVENT_WINDOW_FOCUS_LOST)) SDL_SetWindowAlwaysOnTop(window_, e.type == SDL_EVENT_WINDOW_FOCUS_GAINED);
     if (e.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED) apply_frame_limit(); // (another display's rate)
     if (e.type == SDL_EVENT_WINDOW_SAFE_AREA_CHANGED || e.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED || e.type == SDL_EVENT_DID_ENTER_FOREGROUND)
         display_insets_.reset(), insets_retry_ = 0; // (asked again: a turn, a folding phone)
@@ -1160,6 +1162,19 @@ SDL_AppResult App::event(const SDL_Event& e) {
         music_.library().set_away(e.type == SDL_EVENT_WILL_ENTER_BACKGROUND);
     SDL_Event local = e; // the pointer in UI units
     SDL_ConvertEventToRenderCoordinates(renderer_, &local);
+    if (span_ && !screens_.empty() && screens_.back()->spans_monitors()) {
+        // Two monitors: within the player's part the mouse is on (both show the pages).
+        float *x = nullptr, *y = nullptr;
+        if (local.type == SDL_EVENT_MOUSE_MOTION) x = &local.motion.x, y = &local.motion.y;
+        else if (local.type == SDL_EVENT_MOUSE_BUTTON_DOWN || local.type == SDL_EVENT_MOUSE_BUTTON_UP) x = &local.button.x, y = &local.button.y;
+        else if (local.type == SDL_EVENT_MOUSE_WHEEL) x = &local.wheel.mouse_x, y = &local.wheel.mouse_y;
+        if (x)
+            for (const settings::MonitorRect& p : span_->pane)
+                if (*x >= float(p.x) && *x < float(p.x + p.w) && *y >= float(p.y) && *y < float(p.y + p.h)) {
+                    *x -= float(p.x), *y -= float(p.y);
+                    break;
+                }
+    }
 #if GT3R_XR
     if (xr_) mirror_pointer(local);
 #endif

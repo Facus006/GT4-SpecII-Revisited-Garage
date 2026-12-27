@@ -292,9 +292,12 @@ private:
             const size_t at = v.aspect == Aspect::Wide ? 1 : v.aspect == Aspect::Classic ? 2 : 0;
             rows_.choice("Aspect ratio", {"Fill the screen", "16:9", "4:3"}, at, [set](size_t i) { set([&](auto& n) { n.aspect = kShapes[std::min<size_t>(i, 2)]; }); });
             // (Side by side needs a picture of 16:9 or wider: at 4:3 the halves are one above the other.)
-            PageRow& r = rows_.choice("Two-player split", {"Top and bottom", "Side by side"}, v.split_side_by_side,
-                                      [set](size_t i) { set([&](auto& n) { n.split_side_by_side = i == 1; }); });
+            PageRow& r = rows_.choice("Two-player split", {"Top and bottom", "Side by side", "Two monitors", "Two monitors, swapped"}, size_t(v.split_choice()), [set](size_t i) {
+                using Monitors = settings::Video::SplitMonitors;
+                set([&](auto& n) { n.split_side_by_side = i == 1, n.split_monitors = i == 2 ? Monitors::On : i == 3 ? Monitors::Swapped : Monitors::Off; });
+            });
             if (v.split_side_by_side && v.aspect == Aspect::Classic) r.tag = "top and bottom at 4:3";
+            if (v.split_choice() >= 2 && !app.can_span_monitors()) r.tag = "needs two of one size";
         }
         // (for mods drawn for a TV that stretches the console's 4:3 picture to 16:9: their pictures drawn narrow, each drawn wider)
         {
@@ -505,6 +508,8 @@ private:
             set([&](auto& n) { n.effects = v; });
             if (audio::AppSound* sound = a->sound()) sound->menu().play("ok");
         });
+        car_volume_rows(app, rows_);
+        rows_.heading(app.game_language() == "ES" ? "Salida de sonido" : "Output");
         rows_.choice("Sounds behind you", {"Plain stereo", "As the console sends them, for a surround decoder"}, s.rear_cue, [set](size_t i) { set([&](auto& n) { n.rear_cue = i == 1; }); });
         rows_.choice("Sample interpolation", {"PS2 (Gaussian)", "Cubic", "Sinc (clearest, more CPU)"}, size_t(std::clamp(s.interpolation, 0, 2)),
                      [set](size_t i) { set([&](auto& n) { n.interpolation = int(i); }); });

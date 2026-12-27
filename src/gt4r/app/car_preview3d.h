@@ -38,6 +38,10 @@ public:
     bool draw(App& app, const std::string& label, int paint, const SDL_FRect& dst,
               const std::vector<std::pair<std::string, int>>& neighbors = {});
 
+    // `label` side on, from its left, as the settings sheet `sheet` (0x178 bytes) has its wheels and ride height, the wheels of the
+    // WHEEL row `wheel` ("" the car's own) on it: its middle at `x`, the road at `ground`, `per_meter` units a meter.
+    bool draw_side(App& app, const std::string& label, int paint, const unsigned char* sheet, const std::string& wheel, float x, float ground, float per_meter);
+
     struct Card {
         std::string label;
         int paint = 0;

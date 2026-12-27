@@ -512,6 +512,7 @@ void RaceSound::update(std::span<const CarSoundState> states, const SoundListene
     const float option = !on ? 0.0f : mix_->tables.option_level ? float(replay_levels() ? options_.replay_effects : options_.effects) / 128.0f : 1.0f;
     mix_->master = option * fade_ * table;
     const float master = mix_->master;
+    mix_->volumes = car_volumes(), mix_->rivals = target >= 0;
 
     // The cars.
     std::vector<std::pair<int, float>> places; // (each car's race position and distance)

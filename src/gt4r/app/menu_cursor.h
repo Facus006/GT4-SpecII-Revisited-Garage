@@ -18,8 +18,12 @@ public:
         const bool visible = rt.cursor_visible() && rt.common_project();
         LiveWidget* focus = visible ? rt.cursor_widget() : nullptr; // a list box: its focused row
         if (focus && focus->shown() && (!focus->data.has("cursor_target") || focus->data.number("cursor_target") != 0)) {
-            const Rect at = focus->screen_rect();
-            const int align = focus->data.has("cursor_align") ? int(focus->data.number("cursor_align")) : 8;
+            target(focus->screen_rect(), focus->data.has("cursor_align") ? int(focus->data.number("cursor_align")) : 8);
+        }
+        glide(visible);
+    }
+    // The same for a page the app draws (game_page.h): what it points at, then a step.
+    void target(const Rect& at, int align) {
             const float r[4] = {at.x, at.y, at.x + at.w, at.y + at.h};
             bool changed = align != align_;
             for (int i = 0; i < 4; ++i) changed = changed || std::fabs(r[i] - rect_[i]) > 0.1f;
@@ -28,7 +32,8 @@ public:
                 align_ = align;
                 aim();
             }
-        }
+    }
+    void glide(bool visible) {
         // Shown again: it starts from where it last aimed (0x2306D0).
         if (visible && !visible_) x_ = tx_, y_ = ty_;
         visible_ = visible;

@@ -2,6 +2,7 @@
 // the scripts see it. The members are the program's (registered at 0x141B90 and 0x14EF00);
 // docs/formats/save.md ("The car record") and docs/formats/menu.md ("A car") say what each does.
 
+#include "gt4r/menu/wheel_size_shop.h"
 #include "gt4r/menu/game_internal.h"
 #include "gt4r/menu/faces_car.h"
 #include "gt4r/menu/runtime.h"
@@ -318,7 +319,6 @@ std::shared_ptr<CarHandle> car_from_entry(Database& d, GameState& s, int slot, b
 }
 
 namespace {
-
 // The program's used-car tables (US 1.01): the thousands of km a used car has driven by its model year, and the
 // used price's factor by the thousands of km.
 constexpr u32 kUsedMeters = 0x6A6910, kUsedPrices = 0x6A6988;
@@ -924,7 +924,8 @@ Value make_car_value(GameNatives& n, std::shared_ptr<CarHandle> c) {
     car->method("getSuspensionRange", [row_of](Vm&, const Value&, Args) {
         const ByteSpan r = row_of(3);
         std::vector<Value> out;
-        for (size_t o : {0x00, 0x02, 0x06, 0x08}) out.push_back(number(r16(r, o)));
+        const bool set = r16(r, 0x00) < r16(r, 0x02) || r16(r, 0x06) < r16(r, 0x08); // (kLowestRide)
+        for (size_t o : {0x00, 0x02, 0x06, 0x08}) out.push_back(number(set ? (o % 6 ? kHighestRide : kLowestRide) : r16(r, o)));
         for (size_t o : {0x0F, 0x10, 0x12, 0x13, 0x27, 0x28, 0x2A, 0x2B, 0x34, 0x35, 0x37, 0x38, 0x48, 0x49, 0x4A, 0x4C, 0x4D, 0x4F, 0x50, 0x51, 0x53, 0x54, 0x56,
                          0x57, 0x58, 0x5A, 0x5B, 0x5D, 0x5E, 0x5F, 0x61, 0x62, 0x66, 0x67, 0x68, 0x6A, 0x6B, 0x6C})
             out.push_back(number(o < r.size() ? r[o] : 0));
@@ -1126,6 +1127,30 @@ Value make_car_value(GameNatives& n, std::shared_ptr<CarHandle> c) {
     return object_value(car);
 }
 
+std::vector<std::pair<u64, int>> car_part_list(Database& d, const std::string& label) {
+    CarHandle c;
+    c.label = label;
+    load_parts(d, c);
+    return std::move(c.parts);
+}
+
+void fit_part(Database& d, CarRecord& r, int type, u64 code, int category) {
+    const PartsType* p = type_of(type, japan_parts(d));
+    if (!p || type > 30) return;
+    for (int s = 0; s < 3; ++s) {
+        w64(r.sheet(s) + p->slot, code);
+        if (code != kNoCode && d.db) part_settings(d, r.sheet(s), type, db::part_row(*d.db, db::PartId(code)));
+    }
+    if (code != kNoCode && category >= 0 && category < p->categories && p->owned_from >= 0) r.set_owned(p->owned_from + category, true);
+}
+
+int part_shop_price(Database& d, int type, u64 code) {
+    const PartsType* p = type_of(type);
+    if (!p || p->price_at < 0 || code == kNoCode || !d.db) return 0;
+    const ByteSpan row = db::part_row(*d.db, db::PartId(code));
+    return s32(p->price_bytes == 4 ? r32(row, size_t(p->price_at)) : r16(row, size_t(p->price_at)));
+}
+
 int parts_owned_from(int type, bool japan) {
     const PartsType* p = type_of(type, japan);
     return p ? p->owned_from : -1;
@@ -1228,17 +1253,22 @@ void install_car_class(GameNatives& n, script::Module& menu) {
 namespace {
 // A part on the active sheet of the face's garage car (its `car_data`); -1: none, or no garage car given.
 s64 car_face_part(const LiveWidget& face, u32 at) {
-    const std::string code = face.data.text("car_code");
-    if (code.empty()) return -1;
-    const auto it = face.extras.find("car_data of " + code);
-    if (it == face.extras.end()) return -1;
-    const auto cell = std::dynamic_pointer_cast<script::Variable>(it->second);
-    const CarHandle* car = cell ? car_handle(cell->value) : nullptr;
-    if (!car || car->label != code) return -1;
-    const u64 part = r64(car->record().active() + at);
+    const u8* sheet = car_face_sheet(face);
+    const u64 part = sheet ? r64(sheet + at) : kNoCode;
     return part == kNoCode ? -1 : s64(part);
 }
 } // namespace
+
+const u8* car_face_sheet(const LiveWidget& face) {
+    if (face.stand) return face.stand->sheet.data();
+    const std::string code = face.data.text("car_code");
+    if (code.empty()) return nullptr;
+    const auto it = face.extras.find("car_data of " + code);
+    if (it == face.extras.end()) return nullptr;
+    const auto cell = std::dynamic_pointer_cast<script::Variable>(it->second);
+    const CarHandle* car = cell ? car_handle(cell->value) : nullptr;
+    return car && car->label == code ? car->record().active() : nullptr;
+}
 
 s64 car_face_wing(const LiveWidget& face) { return car_face_part(face, 0x100); }
 s64 car_face_wheel(const LiveWidget& face) { return car_face_part(face, 0xF0); }

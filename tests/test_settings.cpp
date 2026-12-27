@@ -305,6 +305,15 @@ TEST(settings_video_round_trip) {
     CHECK(!Video{}.split_side_by_side);
     CHECK(Video::load(gt3r::IniDocument::parse("[video]\nsplit_screen = side_by_side\n")).split_side_by_side);
     CHECK(!Video::load(gt3r::IniDocument::parse("[video]\nsplit_screen = wide\n")).split_side_by_side);
+    CHECK_EQ(Video{}.split_choice(), 0);
+    for (const char* word : {"stacked", "side_by_side", "two_monitors", "two_monitors_swapped"}) {
+        gt3r::IniDocument c = gt3r::IniDocument::parse(std::string("[video]\nsplit_screen = ") + word + "\n");
+        const Video d = Video::load(c);
+        Video{}.save(c);
+        d.save(c);
+        CHECK_EQ(c.get("video", "split_screen").value_or(""), std::string(word));
+        CHECK(Video::load(c) == d);
+    }
     CHECK(odd.gpu == Gpu::Off);
     CHECK(std::fabs(odd.gamma - 2.0f) < 1e-6f);
 }

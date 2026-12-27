@@ -1225,8 +1225,11 @@ TEST(disc_menu_gt_mode_places) {
         a.press({menu::Key::Accept});
         CHECK(a.page() == "GTAutoRoot" && a.focus() == "Wash");
         a.press({menu::Key::Right});
+        CHECK(a.focus() == "Workshop"); // (our engine shop's button, over the oil's: auto_shop.h)
+        a.press({menu::Key::Down});
         CHECK(a.focus() == "Oil");
-        a.press({menu::Key::Left, menu::Key::Accept});
+        a.focus_on("Wash");
+        a.press({menu::Key::Accept});
         CHECK(a.page() == "CarWashRoot");
         a.press({menu::Key::Accept});
         for (int i = 0; i < 600; ++i) a.rt->update();
@@ -1237,8 +1240,8 @@ TEST(disc_menu_gt_mode_places) {
         a.focus_on("Wheel");
         const s64 money = a.rt->game().money;
         a.press({menu::Key::Accept, menu::Key::Accept, menu::Key::Accept});
-        CHECK(a.page() == "WheelShopRoot");
-        a.press({menu::Key::Accept, menu::Key::Accept, menu::Key::Accept});
+        CHECK(a.page() == "WheelMakerRoot" && a.rt->own_shown());
+        a.press({menu::Key::R1, menu::Key::Right, menu::Key::Accept});
         CHECK(a.rt->game().money < money && a.rt->game().garage[0].record->wheel(0) != -1 && a.rt->game().diary.back().type == 6);
         CHECK(a.clean());
     }

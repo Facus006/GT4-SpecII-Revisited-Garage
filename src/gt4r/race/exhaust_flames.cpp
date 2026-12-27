@@ -81,6 +81,16 @@ void ExhaustFlames::step(float strength, float seconds) {
     }
 }
 
+void ExhaustFlames::fire(float size) {
+    for (Flame& f : flames_) {
+        f.on = true;
+        f.rate = 1.0f / (flame_random(seed_) * 0.05f + 0.1f);
+        f.t = 1e-4f;
+        f.roll = flame_random(seed_) * 360.0f;
+        f.size = (flame_random(seed_) * 0.4f + 0.8f) * size;
+    }
+}
+
 bool ExhaustFlames::take_started() {
     const bool s = started_;
     started_ = false;

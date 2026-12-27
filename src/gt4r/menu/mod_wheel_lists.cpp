@@ -12,6 +12,8 @@
 // follows the focus, so any number of makers fit. The shop names a maker's wheel by the text "WheelName" of its label: a car's
 // stock wheels (game/data/wheel_export.h: "<rim>_stock", the rim the car model's own) by the car's name, else the label in
 // capitals.
+//
+// (GT Auto shows all of it on one page of ours, auto_shop.h, which reads the makers and their lists from here.)
 
 #include "gt4r/formats/db/mod_wheels.h"
 #include "gt4r/menu/game_internal.h"
@@ -21,6 +23,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <map>
 
 namespace gt4r::menu {
@@ -48,6 +51,19 @@ struct NewMaker {
     bool logo = false;
 };
 
+// A child's text at a place of its parent's (the page's packed numbers no longer its own: a parent of another size scales them).
+void place(LiveWidget& w, float x, float y, float width, float height, float parent_w, float parent_h) {
+    w.set_property("x", Value::number(x)), w.set_property("y", Value::number(y));
+    w.set_property("w", Value::number(width)), w.set_property("h", Value::number(height));
+    w.set_property("pack_pw", Value::number(parent_w)), w.set_property("pack_ph", Value::number(parent_h));
+}
+void set_words(LiveWidget& w, const std::string& text) {
+    w.data.properties.erase(std::remove_if(w.data.properties.begin(), w.data.properties.end(),
+                                           [](const Property& p) { return p.name == "key" || p.name == "key_page"; }),
+                            w.data.properties.end());
+    w.set_property("text", Value::string(text));
+}
+
 // The makers' page with a button for each new maker, its Pane a scroll window (once).
 void add_makers_to_page(Runtime& rt, const std::vector<NewMaker>& makers) {
     const std::shared_ptr<LiveWidget> page = rt.vm().lookup("GTmodeProject::WheelMakerRoot").as<LiveWidget>();
@@ -55,9 +71,12 @@ void add_makers_to_page(Runtime& rt, const std::vector<NewMaker>& makers) {
     if (!pane || !pane->is("Composite")) return; // (made a scroll window already, or not the disc's page)
     const std::shared_ptr<LiveWidget> model = pane->child("yokohama"), used = pane->child("used");
     if (!model || !used) return;
+    // (Spec II's page has a second bar over `used`: `maker`, the car makers' wheels.)
+    const std::shared_ptr<LiveWidget> maker_bar = pane->child("maker");
     int at = 0;
     for (const auto& c : pane->children)
-        if (c->is_composite() && c != used) ++at;
+        if (c->is_composite() && c != used && c != maker_bar) ++at;
+    const int disc_rows = (at + 2) / 3;
     for (const NewMaker& m : makers) {
         if (pane->child(m.key)) continue;
         std::shared_ptr<LiveWidget> b = model->copy();
@@ -71,22 +90,25 @@ void add_makers_to_page(Runtime& rt, const std::vector<NewMaker>& makers) {
         if (!m.logo)
             if (const std::shared_ptr<LiveWidget> label = used->child("label")) { // the name in the menu font
                 std::shared_ptr<LiveWidget> name = label->copy();
-                name->data.properties.erase(std::remove_if(name->data.properties.begin(), name->data.properties.end(),
-                                                           [](const Property& p) { return p.name == "key"; }),
-                                            name->data.properties.end());
-                name->set_property("text", Value::string(m.name));
-                name->set_property("x", Value::number(12)), name->set_property("y", Value::number(17));
-                name->set_property("w", Value::number(kButtonW - 24)), name->set_property("h", Value::number(24));
+                set_words(*name, m.name);
+                place(*name, 12, 17, kButtonW - 24, 24, kButtonW, kButtonH);
                 b->append(name);
             }
-        pane->append(b, used.get());
+        pane->append(b, maker_bar ? maker_bar.get() : used.get());
         ++at;
     }
-    const float rows = float((at + 2) / 3);
-    used->set_property("y", Value::number(rows * kRow));
+    // The bars under the makers go down by the rows added.
+    const int rows = (at + 2) / 3;
+    if (!maker_bar) used->set_property("y", Value::number(float(rows) * kRow));
+    else
+        for (const auto& b : {maker_bar, used})
+            if (const std::optional<Rect> r = b->data.rect("geometry")) b->set_property("y", Value::number(r->y + float(rows - disc_rows) * kRow));
     const std::optional<Rect> view = pane->data.rect("geometry");
     const std::optional<Rect> bar = used->data.rect("geometry");
     if (!view || !bar) return;
+    float bottom = 0;
+    for (const auto& c : pane->children)
+        if (const std::optional<Rect> r = c->data.rect("geometry")) bottom = std::max(bottom, r->y + r->h);
     // The scroll window in the Pane's place: its clip the Pane's size, the buttons in its space.
     std::shared_ptr<LiveWidget> window = pane->copy();
     window->remove_children();
@@ -102,9 +124,12 @@ void add_makers_to_page(Runtime& rt, const std::vector<NewMaker>& makers) {
     page->remove(pane);
     pane->rename("space");
     pane->set_property("x", Value::number(0)), pane->set_property("y", Value::number(0));
-    pane->set_property("h", Value::number(std::max(view->h, bar->y + bar->h + 2)));
+    pane->set_property("h", Value::number(std::max(view->h, bottom + 2)));
     clip->append(pane);
     window->append(clip);
+    // The page's scripts name the buttons as the Pane's own (Pane::maker, whose name and list onInitialize sets).
+    for (const auto& c : pane->children)
+        if (!c->name.empty()) window->define(c->name, Value::of(Kind::Module, c));
     page->append(window, after);
 }
 
@@ -117,7 +142,6 @@ void add_mod_wheels_to_lists(GameNatives& n, const std::shared_ptr<Module>& into
     const std::shared_ptr<Module> lists = n.rt.vm().lookup("GTmodeProject::WheelData").as<Module>();
     if (!lists) return;
     const db::ModWheels& wheels = d.db->mod_wheels();
-    if (wheels.empty()) return;
     std::map<std::string, std::string> car_of_model; // a disc car model's name, by the model (its stock rim's name)
     for (const db::CarEntry& c : d.cars)
         if (!c.model.empty() && !c.name.empty()) car_of_model.emplace(c.model, c.name);
@@ -145,7 +169,7 @@ void add_mod_wheels_to_lists(GameNatives& n, const std::shared_ptr<Module>& into
     }
     std::vector<NewMaker> added;
     for (auto& [key, m] : makers) added.push_back(m);
-    if (!added.empty()) add_makers_to_page(n.rt, added);
+    add_makers_to_page(n.rt, added);
 }
 
 } // namespace gt4r::menu

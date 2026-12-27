@@ -96,6 +96,9 @@ struct WorldSetup {
     sim::StepRate rate; // its steps a second: 60, or the 50 of Europe's own recordings (sim/step_rate.h)
     int laps = 0;       // the race's laps (the pit stops' last lap; 0 a run without an end)
     int players = 1;    // the first cars are players' (two in the two-player battle), the others the computer's
+    // Ours: a whole monitor a player (App::span_monitors). Each view drawn as the one-player race's: its scenery lists, far plane,
+    // particles, wet road and mirror, not a half's.
+    bool whole_views = false;
     bool split_screen = false; // the two-player battle on one screen (its convertibles keep their tops up: race::open_body)
     // The cars' showroom models (car/menu/<model>, a fitted wheel's wheel/menu/<label>) in place of their race models: Photo
     // Travel's (docs/formats/photo.md "The car").
@@ -636,6 +639,9 @@ public:
     // A bound clutch pedal works the car's clutch (rules::clutch_pedal_works: not a gearbox without steps or with one gear,
     // layout 7's motors or an electric car).
     bool clutch_pedal_works(size_t i) const;
+    // Ours: the car's launch control (sim/launch.h): its limit while it holds the engine, the same negative while only the throttle is
+    // missing, else 0.
+    int launch(size_t i) const;
     // The car's driver brakes for the suggested gear's corner (D +0x41, modes 3 and 4): the suggested gear blinks.
     bool suggested_gear_blinks(size_t i) const;
     // The shift lamp's state (0x3F3758): the car's revolutions (F +0x490) past its gearbox's up-shift revolutions (P +0x262).

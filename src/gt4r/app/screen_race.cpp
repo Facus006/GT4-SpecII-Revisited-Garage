@@ -39,6 +39,7 @@
 #include "gt4r/app/scoreboard.h"
 #include "gt4r/app/suspend_resume.h"
 #include "gt4r/app/world_record.h"
+#include "gt4r/menu/battle_cars.h"
 #include "gt4r/menu/no_card.h"
 #include "gt4r/race/suspend_career.h"
 #include "gt4r/race/suspend_checkpoint.h"
@@ -103,6 +104,7 @@
 #include "gt4r/sim/ai/demo_driver.h"
 #include "gt4r/sim/ai/drivers.h"
 #include "gt4r/sim/ai/entrant.h"
+#include "gt4r/sim/even_field.h"
 #include "gt4r/sim/ai/grid.h"
 #include "gt4r/sim/rules_start.h"
 #include "gt4r/menu/game.h"
@@ -662,6 +664,34 @@ void arcade_tires(App& app, Setup& setup, const menu::RaceRequest& q) {
                      int(sim::tire_kind(*sdb, *setup.player_equipment, 1)), arcade ? q.tire : -1);
     } catch (const std::exception& e) {
         LOG_WARN("Drive: the race's tires: %s", e.what());
+    }
+}
+
+// The opponents of a kept car as strong and as heavy as it is, driving by the level chosen (sim/even_field.h). Past kMostEven PS the
+// computer's drivers cannot keep a car on the road.
+void even_opponents(App& app, Setup& setup, int level) {
+    constexpr float kMostEven = 1200;
+    db::SpecDb* sdb = app.db();
+    if (!sdb || !app.disc() || !setup.player_equipment) return;
+    try {
+        const sim::Program program = sim::Program::load(*app.disc());
+        const sim::Showroom room(*sdb, program);
+        setup.opponent_equipment.resize(setup.opponents.size());
+        for (size_t i = 0; i < setup.opponents.size(); ++i) {
+            sim::Equipment eq;
+            if (setup.opponent_equipment[i]) eq = *setup.opponent_equipment[i];
+            else if (!sim::stock_car(*sdb, program, setup.opponents[i], eq)) continue;
+            else eq.set_b(0x18, 0xFF);
+            if (!sim::even_out(*sdb, program, room, *setup.player_equipment, eq, kMostEven)) {
+                LOG_WARN("Drive: the opponent %s keeps its own power and weight", setup.opponents[i].c_str());
+                continue;
+            }
+            setup.opponent_equipment[i] = eq;
+            if (const auto f = room.figures(eq)) LOG_INFO("Drive: even opponent %s: %.0f PS, %d kg", setup.opponents[i].c_str(), double(f->power.host()), int(f->weight));
+        }
+        sim::drive_harder(setup.pace, level);
+    } catch (const std::exception& e) {
+        LOG_WARN("Drive: the even opponents: %s", e.what());
     }
 }
 
@@ -1367,6 +1397,8 @@ public:
             const menu::RaceRequest q = menu::kept_race_request(menus->game(), setup_.sequence);
             v.game = q.game;
             v.difficulty = q.difficulty;
+            // (a kept car's race says so after its difficulty: its opponents and the car's name)
+            if (q.garage_cars[0] && q.garage_cars[0]->built && menus->battle) v.difficulty += std::string("\n") + (q.even ? "1" : "0") + menus->battle->name(menu::BattleCars::kSolo);
             v.enemy_level = q.enemy_level;
             v.max_entry = std::max(1, q.max_entry);
             v.overwrite_enemy_num = q.overwrite_enemy_num;
@@ -3304,6 +3336,7 @@ public:
         h.throttle = me.throttle, h.brake = me.brake;
         h.clutch_shown = clutch_shown_ && shown_car == 0 && !watched_ && !h.replay;
         h.clutch = h.clutch_shown ? clutch_throw_ : 0.0f;
+        h.launch = replaying_ || demo || watched_ ? 0 : world_->launch(shown_car);
         h.fuel_on = world_->counts_fuel() && !world_->course().road().gtrw && shown_car == 0;
         h.fuel = replaying_ ? 1.0f : world_->fuel_share(shown_car);
         // The tire diagram: only in a race that wears its tires (the display's flag), each wheel in the color of its
@@ -5037,6 +5070,10 @@ public:
                     setup_.player_equipment = menu::race_equipment(menus_->game(), q.garage_slot);
                     setup_.player_condition = menu::race_condition(menus_->game(), q.garage_slot);
                 }
+                // Arcade's single race and time trial with one of the player's kept cars (menu/battle_cars.h).
+                const bool kept_car = q.garage_cars[0] && q.garage_cars[0]->built && (sequence_ == "single_race" || sequence_ == "time_trial");
+                if (kept_car) setup_.player_equipment = q.garage_cars[0]->equipment, setup_.paint = u32(std::max(0, q.garage_cars[0]->paint));
+                if (kept_car) LOG_INFO("Drive: a kept car, %s opponents, level %d", q.even ? "even" : "the usual", q.enemy_level);
                 career_linked_ = !setup_.is_quick_race && race::suspend::career_launch(q);
                 // Prologue's arcade: the tire grip chosen.
                 if (sequence_ == "single_race" && app.db()) {
@@ -5070,6 +5107,7 @@ public:
                     setup_.grid_slots = std::move(*places);
                 else mod_event_grid(app, q);
                 arcade_tires(app, setup_, q);
+                if (kept_car && q.even && sequence_ == "single_race") even_opponents(app, setup_, q.enemy_level); // (their figures with the race's tires)
                 if (sequence_ == "single_race") apply_arcade_options(setup_);
                 if (sequence_ == "photo_develop") develop_setup();
                 // A request without laps (menu::laps_without_request): Arcade's single race the Options' Race laps, not
@@ -5416,6 +5454,16 @@ public:
             q.car_enemy = v.car_enemy, q.garage_slot = v.garage_slot;
             q.bspec_book = v.bspec_book, q.bspec_course_marks = v.bspec_course_marks;
             q.bspec_course_known = v.bspec_course_known != 0;
+            q.garage_cars = {}, q.even = false;
+            if (const size_t cut = q.difficulty.find('\n'); cut != std::string::npos) {
+                menu::RaceRequest::GarageCar& g = q.garage_cars[0].emplace();
+                g.car = q.car, g.paint = q.paint, g.built = true;
+                if (setup_.player_equipment) g.equipment = *setup_.player_equipment;
+                q.even = q.difficulty.compare(cut + 1, 1, "1") == 0;
+                if (menus_->battle && cut + 2 <= q.difficulty.size()) menus_->battle->set_name(menu::BattleCars::kSolo, q.difficulty.substr(cut + 2));
+                q.difficulty.resize(cut);
+                if (q.even) sim::drive_harder(setup_.pace, q.enemy_level);
+            }
             setup_.options = menus_->game().options;
             pictures_from_options(setup_.options);
             setup_.playlist = playlist_from(menus_->game().bgm_playlist);
@@ -6293,6 +6341,7 @@ public:
             }
             if (!online_ && exit_dialog_ == 0) draw_song(app, ui, true);
             if (exit_dialog_ == 0 && free_photo_allowed()) draw_free_photo_hint(app, ui);
+            if (!online_ && exit_dialog_ == 0 && !app.touch_ui()) draw_car_volumes_hint(app, ui, free_photo_allowed() ? 28.0f : 6.0f);
         } else if (song_shown_ > 0) {
             draw_song(app, ui, false);
         }
@@ -7449,6 +7498,8 @@ private:
         } else {
             // Ours: R3 (or its hint tapped) the free photo mode over the race held still; it comes back to this pause.
             if ((m.pressed(PadButton::R3) || free_photo_hint_tapped(app)) && free_photo_allowed()) return open_free_photo(app);
+            // Ours: Square the race's sounds one by one, over the race held still; it comes back to this pause.
+            if (m.pressed(PadButton::Square)) return app.push(make_car_volumes_screen());
             // Ours: L1 / R1 skip the race song shown under the entries (the paused music stays silent until the race goes on).
             if (app.show_song()) {
                 const int pressed = m.pressed(PadButton::R1) ? 1 : m.pressed(PadButton::L1) ? -1 : 0;
@@ -7708,6 +7759,17 @@ private:
             row.car = race_->entry(i).label, row.paint = int(race_->entry(i).paint);
             row.tire = q.tire;
         }
+        // (with a kept car the cars are not as sold: each one's own power and weight)
+        if (q.garage_cars[0] && q.garage_cars[0]->built && app_.db() && app_.disc()) try {
+                const sim::Program program = sim::Program::load(*app_.disc());
+                const sim::Showroom room(*app_.db(), program);
+                for (size_t i = 0; i < n; ++i) {
+                    const auto& eq = i == 0 ? setup_.player_equipment : i - 1 < setup_.opponent_equipment.size() ? setup_.opponent_equipment[i - 1] : setup_.player_equipment;
+                    if (const auto f = eq ? room.figures(*eq) : std::nullopt) w.rows[size_t(places[i])].power = gt3r::ee::to_int(f->power), w.rows[size_t(places[i])].weight = f->weight;
+                }
+            } catch (const std::exception& e) {
+                LOG_WARN("Drive: the grid's figures: %s", e.what());
+            }
         w.set("numberOfEntries", s32(n));
         w.set("playerGridNumber", places[0]);
         w.set("canReplay", can_replay);
@@ -7959,7 +8021,7 @@ private:
         r.race = q.race;
         r.watched = spectator_;
         r.course = q.course.empty() ? setup_.course : q.course;
-        r.garage_slot = q.garage_slot;
+        r.garage_slot = q.garage_slot, r.built = q.garage_cars[0] && q.garage_cars[0]->built;
         r.finished = flow.player_finished();
         r.place = std::max(0, flow.place(0) - 1);
         r.time_ms = r.finished ? u32(flow.run_ms(0)) : 0;
@@ -8006,7 +8068,7 @@ private:
             r.order.push_back(std::move(f));
         }
         // (an earlier run's lap not asked about yet is kept while it is the faster one on the same course with the same car)
-        if (std::optional<net::BestLap> lap = setup_.auto_drive || setup_.online ? std::nullopt : Scoreboard::candidate(app_, sequence_, setup_.course, r, race_->run_laps()))
+        if (std::optional<net::BestLap> lap = setup_.auto_drive || setup_.online || r.built ? std::nullopt : Scoreboard::candidate(app_, sequence_, setup_.course, r, race_->run_laps()))
             if (!best_lap_ || best_lap_->course != lap->course || best_lap_->car != lap->car || lap->time_ms < best_lap_->time_ms) best_lap_ = std::move(lap);
         try {
             const s64 prize = menus_->race_finished(r); // (the single race keeps its course's best A-spec score: 0x111E98)

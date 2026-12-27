@@ -343,6 +343,10 @@ public:
     // behind this car.
     const gt3r::race::Occluder& occluder() const { return occluder_; }
     const CarSpec& spec() const { return spec_; }
+    // The body's height above the road, metres (a garage car's setting in the showroom: its shadow falls from there).
+    void set_ride_height(const CarSpec& s) {
+        for (int a = 0; a < 2; ++a) spec_.ride_height[a] = s.ride_height[a], spec_.own_stance[a] = s.own_stance[a];
+    }
     bool gt3_file() const { return gt3_file_; } // a Gran Turismo 3 car file (Prologue's)
     int lods() const { return lods_; }
     // The bonnet camera's seats on the body (engine race/hood_camera.h), in the model's frame; not valid unless

@@ -1,5 +1,6 @@
 #include "gt4r/net/car_choice.h"
 
+#include "gt4r/sim/wheel_size.h"
 #include "gt4r/sim/car_spec.h"
 #include "gt4r/sim/convert.h"
 #include "gt4r/sim/race_tires.h"
@@ -110,6 +111,8 @@ std::string settings_problem(db::SpecDb& db, const sim::Program& program, const 
     // What no page sets.
     half(E::OutputFactor, 1, 0, "output");
     for (u32 o : {u32(E::WeightPct), u32(E::PowerPct), 0x164u}) byte(o, 1, 0, "output");
+    if (sim::WheelSize::read(eq.bytes.data()) && why.empty()) why = "a wheel size of its own (GT Auto)"; // (other games do not know it)
+    if (!(sim::OwnSetup::read(eq.bytes.data()).tune == sim::EngineTune{}) && why.empty()) why = "an engine tune of its own (GT Auto)";
     byte(E::GripAdd, 0, 1, "body stiffness"); // (1: the body's stiffness work done)
     // The gears.
     const int gears = std::clamp(at(gear, 0x24), 0, 7);

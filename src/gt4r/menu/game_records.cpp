@@ -3,6 +3,7 @@
 // the favorites (MFavorite): the program's natives over GameState's saved blocks
 // (docs/formats/save.md; the natives' addresses there and in docs/formats/menu.md).
 
+#include "gt4r/menu/wheel_size_shop.h"
 #include "gt4r/menu/game_internal.h"
 
 #include <algorithm>

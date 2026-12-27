@@ -6,6 +6,7 @@
 
 #include "gt4r/formats/db/specdb.h"
 #include "gt4r/race/rail_simulation.h"
+#include "gt4r/sim/equipment.h"
 
 #include <array>
 #include <optional>
@@ -25,10 +26,19 @@ struct CarSpec {
     // The height the top of a tire may reach in the model's frame (the car file's info +0x58 / +0x5C;
     // 0: no limit): the drawn hub rises at most to this less R.
     float tire_top[2] = {0, 0};
+    // Ours: an axle set lower or on bigger tires than sold is not held by it (it would push the tire under the road): the wheel goes up
+    // into the body.
+    bool own_stance[2] = {false, false};
     float red_line = 7000, rev_limit = 7500; // revolutions per minute
     bool from_database = false; // false: a row was missing and the values above are stand-ins
 };
 CarSpec read_car_spec(db::SpecDb& db, const std::string& car_label);
+// A garage car's own wheel size (sim/wheel_size.h) in place of its tires', if its equipment has one.
+void apply_wheel_size(CarSpec& spec, const sim::Equipment& equipment);
+// Which axles stand lower than the car was sold (own_stance); the heights themselves stay the model's.
+void note_ride_height(CarSpec& spec, const sim::Equipment& equipment);
+// The key of the size an equipment gives a car's wheels, "" for the tires' own: what is built for one size is not another's.
+std::string wheel_size_key(const sim::Equipment& equipment);
 
 // The Pat0 paint of each of a car's paint rows, in the rows' order (VARIATION +0x04, less 1).
 std::vector<u32> car_paints(db::SpecDb& db, const std::string& car_label);

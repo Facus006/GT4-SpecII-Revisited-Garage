@@ -34,6 +34,8 @@ public:
     void reset();
     // One step with the flame's strength (the car's chance at the end of a shift at full throttle, else 0).
     void step(float strength, float seconds = kStep);
+    // Flames now, each at `size` times its own (a tuned car's bang: its sound is the caller's); those under way begin again.
+    void fire(float size);
     // Whether flames started since the last call (the sound's latch; cleared here).
     bool take_started();
     const std::array<Flame, 4>& flames() const { return flames_; }

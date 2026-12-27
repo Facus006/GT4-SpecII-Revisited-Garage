@@ -103,10 +103,19 @@ Video Video::load(const gt3r::IniDocument& c) {
         const std::string t = gt3r::to_lower(gt3r::trim(*a));
         v.aspect = t == "16:9" ? gt3r::platform::Aspect::Wide : t == "4:3" ? gt3r::platform::Aspect::Classic : gt3r::platform::Aspect::Fill;
     }
-    v.split_side_by_side = gt3r::to_lower(gt3r::trim(c.get(kSection, "split_screen").value_or("stacked"))) == "side_by_side";
+    {
+        const std::string t = gt3r::to_lower(gt3r::trim(c.get(kSection, "split_screen").value_or("stacked")));
+        v.split_side_by_side = t == "side_by_side";
+        v.split_monitors = t == "two_monitors" ? Video::SplitMonitors::On : t == "two_monitors_swapped" ? Video::SplitMonitors::Swapped : Video::SplitMonitors::Off;
+    }
     const std::string gpu = gt3r::to_lower(c.get(kSection, "gpu").value_or("auto"));
     v.gpu = gpu == "gles" ? Gpu::Gles : gpu == "gles_driver" ? Gpu::GlesDriver : gpu == "off" || gpu == "0" ? Gpu::Off : Gpu::Automatic;
     return v;
+}
+
+static const char* split_word(const Video& v) {
+    static constexpr const char* kWords[] = {"stacked", "side_by_side", "two_monitors", "two_monitors_swapped"};
+    return kWords[v.split_choice()];
 }
 
 void Video::save(gt3r::IniDocument& c) const {
@@ -143,7 +152,7 @@ void Video::save(gt3r::IniDocument& c) const {
         else c.remove(kSection, "gamma");
     }
     if (aspect != was.aspect) c.set(kSection, "aspect", gt3r::platform::aspect_value(aspect));
-    if (split_side_by_side != was.split_side_by_side) c.set(kSection, "split_screen", split_side_by_side ? "side_by_side" : "stacked");
+    if (split_choice() != was.split_choice()) c.set(kSection, "split_screen", split_word(*this));
     if (gpu != was.gpu) c.set(kSection, "gpu", gpu_value(gpu));
 }
 
@@ -157,7 +166,7 @@ std::string describe(const Video& v) {
                   on(v.fullscreen), on(v.vsync), on(v.limit_60fps), v.msaa.value_or(gt3r::platform::default_msaa(gt3r::platform::is_mobile())), v.anisotropy, on(v.texture_compression), v.render_scale ? two_digits(*v.render_scale).c_str() : "auto", word(v.smoke_picture), word(v.car_reflections), gt3r::render::scenery_sort_word(v.scenery_sort), word(v.menu_car_stage),
                   gt3r::render::weather_effects_word(v.weather_effects),
                   on(v.dynamic_resolution), v.sharp_menu_models ? "screen" : "console", on(v.texture_packs), word(v.car_detail.value_or(CarDetail::Original)), on(v.generate_mod_lods), word(v.draw_distance), on(v.showroom_wheels),
-                  gt3r::platform::aspect_value(v.aspect), stretch, v.split_side_by_side ? "side_by_side" : "stacked", two_digits(v.gamma).c_str(), gpu_value(v.gpu));
+                  gt3r::platform::aspect_value(v.aspect), stretch, split_word(v), two_digits(v.gamma).c_str(), gpu_value(v.gpu));
     return b;
 }
 

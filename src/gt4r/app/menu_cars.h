@@ -41,7 +41,7 @@ public:
     // Asks for a car's showroom model in a paint without drawing it (the car picker's 3D preview and
     // its neighbours, car_preview3d.h): built on a worker as a face's car is, kept with the last few
     // asked for. True when it is built and uploaded, ready to draw. Call between begin/end_frame.
-    bool preload(const std::string& code, int color) { return view_ && car(code, color, "", "") != nullptr; }
+    bool preload(const std::string& code, int color) { return view_ && car(code, color, "", "", nullptr) != nullptr; }
     size_t shown() const { return faces_.size(); }
     // The faces' views and the drawing targets let go (another screen covers the menus, so end_frame does not run); the
     // cars stay built, and the next draw makes the targets again.
@@ -84,6 +84,7 @@ private:
         bool waiting = false;
         std::string code, wing, wheel;
         int color = 0;
+        std::optional<sim::Equipment> size; // a garage car's own wheel size
         bool per_pixel = false; // the reflections per pixel (App::per_pixel_reflections)
         race::CarVisual::Shadow shadow;                         // the shadow's look last set
         bool shadow_set = false;
@@ -115,7 +116,8 @@ private:
         int skinned_model = -1; // the model drawn with the bones (symbol SKINNING)
     };
     // `wing`: a fitted wing's WING label, "" none; `wheel`: a fitted wheel's WHEEL label, "" the mod's default rim or the car's own.
-    Car* car(const std::string& code, int color, const std::string& wing, const std::string& wheel);
+    // `size`: the garage car whose wheels have a size of their own (sim/wheel_size.h), null for the car's tires'.
+    Car* car(const std::string& code, int color, const std::string& wing, const std::string& wheel, const sim::Equipment* size);
     // Reads a waiting car's files and sends its model to be built on a worker.
     void start(Car& c);
     // Lets go of the cars no face draws and not asked for in this picture, past the few last asked for, and starts the

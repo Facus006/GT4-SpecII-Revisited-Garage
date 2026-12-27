@@ -3,11 +3,13 @@
 // Without the pedal, and on a driveline whose clutch it does not work, the clutch is the game's. A recording keeps the pedal (the
 // frame's +0x1F written and read again through a saved demonstration).
 
+#include "gt4r/audio/sim_sound_state.h"
 #include "gt4r/disc/disc.h"
 #include "gt4r/formats/course/course_file.h"
 #include "gt4r/formats/course/runway_gtrw.h"
 #include "gt4r/formats/replay/demonstration.h"
 #include "gt4r/input/player_controls.h"
+#include "gt4r/sim/pit_tires.h"
 #include "gt4r/sim/program.h"
 #include "gt4r/sim/rules_drive.h"
 #include "gt4r/sim/rules_input.h"
@@ -133,7 +135,196 @@ DriveLog drive(Disc& disc, const std::string& car, float release, float gas, boo
     return out;
 }
 
+// A tuned car (sim/wheel_size.h EngineTune) flat out in first until 7 s, then up to second without lifting: how often its limiter
+// comes on and how deep the engine falls, and the bangs its sound is told of.
+struct LimiterLog {
+    int cuts = 0, shift_bangs = 0, stage = 0;
+    float top = 0, low = 1e9f;
+};
+LimiterLog limiter(Disc& disc, const std::string& car, int stage, sim::EngineTune tune, bool lift, bool automatic) {
+    gt3r::Volume* vol = &disc.volume();
+    db::SpecDb db(
+        [vol](const std::string& path) -> std::optional<Bytes> {
+            const gt3r::Volume::Entry* e = vol->find(path);
+            return e ? std::optional<Bytes>(vol->read(*e)) : std::nullopt;
+        },
+        [vol](const std::string& dir) { return vol->list_dir(dir); }, "american");
+    const Bytes data = vol->read(*vol->find("crs/tsukuba"));
+    std::optional<course::Runway> road = course::course_road(course::CourseFile::parse(data), data);
+    const sim::Program program = sim::Program::load(disc);
+    std::vector<sim::Entry> e(1);
+    LimiterLog out;
+    if (!road || !sim::stock_car(db, program, car, e[0].equipment)) return out;
+    const auto parts = sim::fitting_parts([vol](const std::string& path) -> std::optional<Bytes> {
+        const gt3r::Volume::Entry* f = vol->find(path);
+        return f ? std::optional<Bytes>(vol->read(*f)) : std::nullopt;
+    }, db, e[0].equipment.part(sim::Equipment::Car));
+    if (stage) e[0].equipment.set_part(sim::Equipment::TurbineKit, sim::fitting_part(parts, 14, u8(stage)));
+    sim::OwnSetup own;
+    own.tune = tune, own.write(e[0].equipment.bytes.data());
+    e[0].automatic = automatic;
+    sim::Session s(db, program, std::make_shared<const course::Runway>(std::move(*road)), e, sim::course_row(db, "tsukuba"));
+    out.stage = s.spec(0).turbo_stage;
+    audio::TuneBangs bangs;
+    for (int i = 0; i < 60 * 12; ++i) {
+        const float t = float(s.time());
+        race::CarInput in;
+        in.throttle = t < 0 || (lift && t > 6.9f && t < 7.08f) ? 0.0f : 1.0f;
+        in.shift_up = t >= 7 && t < 7.05f;
+        s.step_once(std::span<const race::CarInput>(&in, 1));
+        const ex::Car& c = s.record(0);
+        const audio::CarSoundState told = audio::sound_state(s, 0, nullptr);
+        const auto [cut, shift] = bangs.step(told);
+        out.shift_bangs += shift;
+        if (t > 4 && t < 6.9f) {
+            out.cuts += cut;
+            out.top = std::max(out.top, float(c.rpm)), out.low = std::min(out.low, float(c.rpm));
+        }
+    }
+    return out;
+}
+
 } // namespace
+
+TEST(engine_tune_limiter_and_bangs) {
+    Disc* disc = nullptr;
+    for (const auto& d : test::discs())
+        if (!disc && d->info().game == Game::GT4 && sim::Program::load(*d).known()) disc = d.get();
+    if (!disc) SKIP("no Gran Turismo 4 disc");
+    const std::string car = "supra_30gt_turbo_a_88";
+    const auto tune = [](int rev, int drop) { return sim::EngineTune{u8(rev), u8(drop / 50), 2, true}; };
+    int last = 1000;
+    for (int drop : {100, 300, 500, 1000}) {
+        const LimiterLog l = limiter(*disc, car, 2, tune(60, drop), false, false);
+        std::printf("  drop %4d: %d cuts in 2.9 s, %5.0f .. %5.0f rpm, %d shift bangs\n", drop, l.cuts, double(l.low), double(l.top), l.shift_bangs);
+        CHECK(l.stage == 2 && l.cuts > 0 && l.cuts < last && l.shift_bangs == 1);
+        CHECK(l.top >= 5990 && l.top <= 6030 && l.low <= 6000 - drop + 5 && l.low > 6000 - drop - 250);
+        last = l.cuts;
+    }
+    CHECK(limiter(*disc, car, 2, tune(60, 100), true, false).shift_bangs == 0); // lifted for the shift
+    CHECK(limiter(*disc, car, 2, tune(60, 100), false, true).shift_bangs == 0); // the automatic gearbox
+    const LimiterLog low = limiter(*disc, car, 1, tune(60, 100), false, false); // stage 1: none
+    CHECK(low.stage == 1 && low.shift_bangs == 0 && low.cuts == 0);
+}
+
+// The launch control on the grid and off the line (sim/launch.h): the pedals in order hold the engine on its limit, with its bangs
+// at stage 2; out of order, without the ECU upgrade or without a launch it revs to its own limit.
+TEST(launch_control_on_the_grid) {
+    Disc* disc = nullptr;
+    for (const auto& d : test::discs())
+        if (!disc && d->info().game == Game::GT4 && sim::Program::load(*d).known()) disc = d.get();
+    if (!disc) SKIP("no Gran Turismo 4 disc");
+    gt3r::Volume* vol = &disc->volume();
+    const auto read = [vol](const std::string& path) -> std::optional<Bytes> {
+        const gt3r::Volume::Entry* e = vol->find(path);
+        return e ? std::optional<Bytes>(vol->read(*e)) : std::nullopt;
+    };
+    db::SpecDb db(read, [vol](const std::string& dir) { return vol->list_dir(dir); }, "american");
+    const Bytes data = *read("crs/tsukuba");
+    const auto road = std::make_shared<const course::Runway>(*course::course_road(course::CourseFile::parse(data), data));
+    const sim::Program program = sim::Program::load(*disc);
+    struct Run {
+        float top = 0, low = 1e9f, kmh = 0, free = 0;
+        int bangs = 0;
+        bool flames = false, moved = false;
+    };
+    enum Order { InOrder, ThrottleFirst };
+    const auto run = [&](int launch, bool ecu, int stage, Order order, bool automatic, bool clutch) {
+        std::vector<sim::Entry> e(1);
+        CHECK(sim::stock_car(db, program, "supra_30gt_turbo_a_88", e[0].equipment));
+        const auto parts = sim::fitting_parts(read, db, e[0].equipment.part(sim::Equipment::Car));
+        e[0].equipment.set_part(sim::Equipment::TurbineKit, sim::fitting_part(parts, 14, u8(stage)));
+        if (ecu) e[0].equipment.set_part(sim::Equipment::Computer, sim::fitting_part(parts, 18, 1));
+        sim::OwnSetup own;
+        own.tune = {0, 4, 0, false, u8(launch / 100)}, own.write(e[0].equipment.bytes.data());
+        e[0].automatic = automatic;
+        sim::Session s(db, program, road, e, sim::course_row(db, "tsukuba"));
+        audio::TuneBangs bangs;
+        Run r;
+        // On the grid for 4 s with the pedals, then away.
+        const float t0 = float(s.time());
+        for (int i = 0; i < 60 * 12; ++i) {
+            const float t = float(s.time()), since = t - t0, go = std::max(0.0f, t0 + 4);
+            const float throttle = since > (order == InOrder ? 1.0f : 0.2f) ? 1.0f : 0.0f, brake = since > 0.5f && t < go ? 1.0f : 0.0f;
+            const float pedal = clutch ? (since < 0.7f ? 0.0f : t < go + 0.1f ? 1.0f : std::max(0.0f, 1 - (t - go) / 0.6f)) : 0.0f;
+            gt3r::PadState pad;
+            pad.connected = true, pad.has_clutch = clutch, pad.clutch = u8(std::lround(pedal * 255));
+            const auto press = [&](gt3r::PadButton b, float p) {
+                if (p > 0) pad.buttons |= gt3r::u16(1u << unsigned(b)), pad.pressure[size_t(b)] = u8(std::lround(p * 255));
+            };
+            press(gt3r::PadButton::Cross, throttle), press(gt3r::PadButton::Square, brake);
+            race::PadRecord record;
+            input::modern_input({}, pad).frame.to_bytes(record.bytes.data());
+            race::CarInput in;
+            in.pad = &record;
+            s.step_once(std::span<const race::CarInput>(&in, 1));
+            const ex::Car& c = s.record(0);
+            const audio::CarSoundState told = audio::sound_state(s, 0, nullptr);
+            const bool cut = bangs.step(told).cut;
+            if (since > 2.5f && t < go) {
+                r.top = std::max(r.top, float(c.rpm)), r.low = std::min(r.low, float(c.rpm)), r.bangs += cut, r.flames |= cut && told.bang_flames;
+                r.moved |= std::fabs(c.speed.host()) > 0.3f;
+            }
+            if (t >= go) r.free = std::max(r.free, float(c.rpm));
+            r.kmh = c.speed.host() * 3.6f;
+        }
+        std::printf("  launch %4d ecu %d stage %d %s %s%s: %5.0f .. %5.0f rpm, %d bangs; then up to %5.0f rpm, %5.1f km/h\n", launch, ecu, stage,
+                    order == InOrder ? "in order      " : "throttle first", automatic ? "automatic" : "manual   ", clutch ? " with a clutch" : "", double(r.low), double(r.top), r.bangs, double(r.free), double(r.kmh));
+        return r;
+    };
+    const Run without = run(0, true, 3, InOrder, false, false);
+    for (int rpm : {3000, 4500})
+        for (int how = 0; how < 3; ++how) {
+            const Run r = run(rpm, true, 3, InOrder, how == 1, how == 2);
+            CHECK(r.top >= float(rpm) - 10 && r.top < float(rpm) + 30 && r.low < float(rpm) - 190 && r.low > float(rpm) - 550 && !r.moved);
+            CHECK(r.bangs > 2 && r.flames && r.free > float(rpm) + 1000 && r.kmh > 40);
+        }
+    CHECK(run(4500, true, 3, ThrottleFirst, false, false).top > without.top - 50 && without.top > 5500);
+    CHECK(run(4500, false, 3, InOrder, false, false).top > 6500);
+    const Run quiet = run(4500, true, 1, InOrder, false, false);
+    CHECK(quiet.bangs == 0 && quiet.top < 4530);
+}
+
+// Any ride height the pages take (menu/game_internal.h kLowestRide .. kHighestRide): the car stands, drives and turns.
+TEST(any_ride_height_drives) {
+    Disc* disc = nullptr;
+    for (const auto& d : test::discs())
+        if (!disc && d->info().game == Game::GT4 && sim::Program::load(*d).known()) disc = d.get();
+    if (!disc) SKIP("no Gran Turismo 4 disc");
+    gt3r::Volume* vol = &disc->volume();
+    const auto read = [vol](const std::string& path) -> std::optional<Bytes> {
+        const gt3r::Volume::Entry* e = vol->find(path);
+        return e ? std::optional<Bytes>(vol->read(*e)) : std::nullopt;
+    };
+    db::SpecDb db(read, [vol](const std::string& dir) { return vol->list_dir(dir); }, "american");
+    const Bytes data = *read("crs/tsukuba");
+    const auto road = std::make_shared<const course::Runway>(*course::course_road(course::CourseFile::parse(data), data));
+    const sim::Program program = sim::Program::load(*disc);
+    for (const auto& [front, rear] : {std::pair{0, 0}, {36, 38}, {20, 20}, {5, 5}, {5, 350}, {350, 5}, {200, 200}, {350, 350}}) {
+        std::vector<sim::Entry> e(1);
+        CHECK(sim::stock_car(db, program, "supra_30gt_turbo_a_88", e[0].equipment));
+        const auto parts = sim::fitting_parts(read, db, e[0].equipment.part(sim::Equipment::Car));
+        e[0].equipment.set_part(sim::Equipment::Suspension, sim::fitting_part(parts, 3, 3));
+        if (front) e[0].equipment.set_h(sim::Equipment::RideFront, u16(front)), e[0].equipment.set_h(sim::Equipment::RideRear, u16(rear));
+        e[0].automatic = true;
+        sim::Session s(db, program, road, e, sim::course_row(db, "tsukuba"));
+        float top = 0, tilt = 1, jump = 0, was = 0;
+        bool sane = true;
+        for (int i = 0; i < 60 * 14; ++i) {
+            const float t = float(s.time());
+            race::CarInput in;
+            in.throttle = t < 0 ? 0.0f : t < 7 ? 1.0f : 0.3f, in.brake = t > 7.5f && t < 8.5f ? 0.8f : 0.0f, in.steer = t > 5 && t < 6 ? 0.4f : t > 9 ? -0.4f : 0.0f;
+            s.step_once({&in, 1});
+            const race::CarState& c = s.cars()[0];
+            sane = sane && std::isfinite(c.position.x) && std::isfinite(c.position.y) && std::isfinite(c.speed);
+            top = std::max(top, c.speed * 3.6f), tilt = std::min(tilt, c.up.y);
+            if (i) jump = std::max(jump, std::fabs(c.position.y - was));
+            was = c.position.y;
+        }
+        std::printf("  %3d / %3d mm: %5.1f km/h, least upright %.3f, highest step %.3f m\n", front, rear, double(top), double(tilt), double(jump));
+        CHECK(sane && top > 60);
+    }
+}
 
 TEST(clutch_pedal_is_the_request) {
     ex::Car c{};

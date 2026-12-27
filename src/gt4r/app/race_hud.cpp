@@ -153,8 +153,8 @@ struct RaceHud::Impl {
         return kanji_cells->cell(*kanji, *st.kanji, variant, g.code, src);
     }
     bool mph = false;
-    float needle_from[3] = {0, 0, 0}; // the dials' needles last frame (speed, revs, boost), for their trail
-    bool needle_set = false;
+    float needle_from[2][3] = {}; // (a player's each, HudState::half) the dials' needles last frame (speed, revs, boost), for their trail
+    bool needle_set[2] = {};
     float sign_levels[2][3] = {}; // the signs' last levels (by half)
     // The suggested gear's and the shift lamp's blinkers (by half), the suggested gear's fade (in and out in 0.2 s) and
     // the gear it last showed, and each part's last time.
@@ -358,7 +358,7 @@ struct RaceHud::Impl {
         float tail = -0.3097f, tip = 0.9613f, base_width = 0.02256f, tip_width = 0.01288f;
     };
     void draw_dial(const DisplayRect& at, const std::string& face, const DialShape& shape, float value, float min, float max, float a0,
-                   float a1, float red_from, float& last_angle, float opacity);
+                   float a1, float red_from, float& last_angle, float opacity, bool fresh);
     void draw_gear(const DisplayRect& box, const HudState& s);
     void draw_clutch(const DisplayRect& box, const HudState& s);
     void draw_small_parts(const HudState& s, bool driver);
@@ -922,7 +922,11 @@ void RaceHud::Impl::draw_top(const HudState& s) {
     if (show_wrong && wb.count == 0) wb.phase = 0;
     wb.set(show_wrong ? -1 : 0, false);
     wb.step(dt);
-    if (!s.status.empty() && s.status_opacity > 0)
+    if (s.launch && !s.replay) { // (ours: the launch control, dim until the throttle)
+        std::string rpm = std::to_string(std::abs(s.launch));
+        if (rpm.size() > 3) rpm.insert(rpm.size() - 3, ",");
+        draw_text(font("hn_20R"), sx, sy, kCentered, s.launch > 0 ? 0x800086E6u : kTextGray, o * (s.launch > 0 ? 1.0f : 0.7f), "LAUNCH " + rpm);
+    } else if (!s.status.empty() && s.status_opacity > 0)
         draw_text(font("hn_20R"), sx, sy, kCentered, s.status_red ? 0x800000C8u : kTextGray, o * s.status_opacity, s.status);
     else if (wb.level > 0) {
         // Wrong-way no-entry sign (RaceDisplay::vf28 0x39D868, status message 0x228C): centered on (sx, sy).
@@ -1280,7 +1284,7 @@ void RaceHud::Impl::draw_odometer(const HudState& s) {
 // A round meter: the red zone behind the face (from `red_from` in the value's units; past the
 // range: none), the face, the needle with the trail of its move since the last frame.
 void RaceHud::Impl::draw_dial(const DisplayRect& at, const std::string& face, const DialShape& shape, float value, float min, float max, float a0,
-                              float a1, float red_from, float& last_angle, float opacity) {
+                              float a1, float red_from, float& last_angle, float opacity, bool fresh) {
     const float cx = at.x + at.w / 2 + shape.ox, cy = at.y + at.h / 2 + shape.oy, radius = shape.radius;
     auto dir = [](float degrees) { return SDL_FPoint{std::cos(degrees * kPi / 180), std::sin(degrees * kPi / 180)}; };
     if (red_from < max) {
@@ -1301,7 +1305,7 @@ void RaceHud::Impl::draw_dial(const DisplayRect& at, const std::string& face, co
     // The needle: a strip from behind the pivot to near the rim, bright along its middle, drawn
     // several times from last frame's angle to this one's.
     const float angle = race::needle_angle(value, min, max, a0, a1);
-    if (!needle_set) last_angle = angle;
+    if (fresh) last_angle = angle;
     const int copies = 5;
     std::vector<SDL_Vertex> v;
     for (int k = 0; k < copies; ++k) {
@@ -1322,7 +1326,7 @@ void RaceHud::Impl::draw_dial(const DisplayRect& at, const std::string& face, co
 // The driver's views' panel at the bottom middle: the speedometer and the rev counter either
 // side of the gear, the speed in digits under it.
 void RaceHud::Impl::draw_driver_panel(const HudState& s) {
-    const int C = 320, B = 452;
+    const int C = 320, B = 452, h = s.half & 1;
     const float o = s.opacity;
     draw_at("panel_base", {0, C, B, 336, 102, 2, 1}, kNeutral, o);
     // Under the dials, so the speedometer's needle passes over the odometer.
@@ -1333,19 +1337,19 @@ void RaceHud::Impl::draw_driver_panel(const HudState& s) {
     const int steps = std::clamp(int(s.top_speed * 1.1f / 22.2222f) + 1, 2, 4);
     if (const race::DialFace* f = race::pick_face(speed_faces, float(steps) * (mph ? 50.0f : 80.0f)))
         draw_dial(race::place_rect({0, C - 168, B - 100, 130, 100, 0, 0}, 130, 100, true), f->picture, {.ox = 1}, std::fabs(s.speed) * unit, f->min, f->max, 56,
-                  276, 1e30f, needle_from[0], o);
+                  276, 1e30f, needle_from[h][0], o, !needle_set[h]);
     if (const race::DialFace* f = race::pick_face(rev_faces, s.rev_dial))
         draw_dial(race::place_rect({0, C + 168, B - 100, 130, 100, 1, 0}, 130, 100, true), f->picture, {.ox = -1}, s.rpm, f->min, f->max, 84, 304, s.red_line,
-                  needle_from[1], o);
+                  needle_from[h][1], o, !needle_set[h]);
     // The boost gauge (RaceBoostmeter, the panel's flag +0x1A: a car with a turbocharger), right of the rev counter, 8 further
     // right while the nitrous arc is shown there (the flag +0x1C); 0 .. 2.4 of the intake's pressure over 216 degrees from
     // straight down, the pivot in the middle.
     if (s.turbo) {
         const DialShape boost{.ox = 0, .oy = 0, .radius = 27, .tail = -0.5f, .tip = 0.85f, .base_width = 0.044f, .tip_width = 0.02752f};
         draw_dial(race::place_rect(race::boost_gauge_place(s.nitrous.has_value()), 54, 54, true), "boost", boost, s.boost, 0, 2.4f, 0, 216, 1e30f,
-                  needle_from[2], o);
+                  needle_from[h][2], o, !needle_set[h]);
     }
-    needle_set = true;
+    needle_set[h] = true;
     draw_gear(race::place_rect({0, C, B - 64, 24, 26, 2, 1}, 24, 26, true), s);
     draw_suggested_gear(race::place_rect({0, C, B - 111, 44, 34, 2, 2}, 44, 34, true), s);
     const FontSpec meter = font("GT4meter", 100, 1);

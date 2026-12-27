@@ -6,6 +6,10 @@
 // docs/formats/menu.md ("The game's state") says what each answers and why.
 
 #include "gt4r/formats/db/mod_cars.h"
+#include "gt4r/menu/wheel_size_shop.h"
+#include "gt4r/menu/auto_shop.h"
+#include "gt4r/menu/battle_cars.h"
+#include "gt4r/menu/workshop.h"
 #include "gt4r/menu/game_internal.h"
 #include "gt4r/menu/image_pack.h"
 #include "gt4r/formats/db/race_events.h"
@@ -1626,6 +1630,30 @@ void complete_race_request(Runtime& rt, RaceRequest& r) {
     r.bspec_book = s.bspec_book;
     r.bspec_course_known = false;
     r.garage_slot = -1; // (only a garage car's request has one, below: not the request before's)
+    r.garage_cars = {};
+    if (r.sequence == "split_battle") {
+        // Each player's car: the garage car his page left (its label is not in car_code), else the one picked by its label.
+        const Value game = rt.vm().lookup("main::game");
+        for (size_t i = 0; i < 2; ++i) {
+            CarHandle* const c = game.p ? car_handle(rt.vm().attribute(game, i ? "car_garage_2p" : "car_garage")) : nullptr;
+            if (!c || c->label.empty()) continue;
+            const CarRecord& record = c->record();
+            RaceRequest::GarageCar& g = r.garage_cars[i].emplace();
+            std::copy_n(record.active(), sim::Equipment::kSize, g.equipment.bytes.begin());
+            std::copy_n(record.bytes.begin() + 0x498, std::min<size_t>(g.condition.size(), record.bytes.size() - 0x498), g.condition.begin());
+            g.car = c->label, g.paint = s8(record.active()[0x18]);
+            g.built = rt.battle && rt.battle->built(i);
+        }
+        return;
+    }
+    // Arcade's single race and time trial with one of the player's kept cars (battle_cars.h).
+    r.even = false;
+    if (const BattleCars::Racing* own = rt.battle ? rt.battle->racing() : nullptr; own && (r.sequence == "single_race" || r.sequence == "time_trial") && r.car == own->car) {
+        RaceRequest::GarageCar& g = r.garage_cars[0].emplace();
+        std::copy_n(own->record.active(), sim::Equipment::kSize, g.equipment.bytes.begin());
+        g.car = own->car, g.paint = r.paint = s8(own->record.active()[0x18]), g.built = true;
+        r.even = own->even && r.sequence == "single_race";
+    }
     const std::string attribute = course_attribute(d, r.course);
     if (const std::optional<size_t> at = attribute.size() > 1 && attribute[1] != '0' ? bspec_course_unit(d, s, r.course) : std::nullopt) {
         std::copy_n(s.course_record.data() + *at + 0x228, 8, r.bspec_course_marks.begin());
@@ -1738,6 +1766,11 @@ void install_game_natives(Runtime& rt, script::Module& menu) {
     rt.keep_alive(n);
     Runtime* r = &rt;
     GameState* s = &rt.game();
+    rt.battle = make_battle_cars(*n);
+    rt.workshop = [g = n.get(), s]() -> std::shared_ptr<Workshop> {
+        if (!g->db().db || s->riding_car < 0 || size_t(s->riding_car) >= s->garage.size() || !s->garage[size_t(s->riding_car)].record) return nullptr;
+        return std::make_shared<Workshop>(*g->database, *s);
+    };
     // A mod car's pictures by its label: the body car's of the disc stand in (their sizes place the faces; mod_cars.h).
     rt.reader() = [read = rt.reader(), g = n.get()](const std::string& path) -> std::optional<Bytes> {
         std::optional<Bytes> file = read(path);
@@ -1750,6 +1783,8 @@ void install_game_natives(Runtime& rt, script::Module& menu) {
     rt.vm().after_load = [g = n.get(), r](Vm& vm, const std::string& name, const std::shared_ptr<script::Module>& into) {
         if (name.size() >= 8 && name.compare(name.size() - 8, 8, "_carlist") == 0) add_mod_cars_to_lists(*g, into);
         add_mod_wheels_to_lists(*g, into);
+        add_auto_shop(*g);
+        if (g->rt.battle) g->rt.battle->add_to_page(), g->rt.battle->add_to_arcade();
         add_mod_events_to_lists(*g, into);
         add_mod_makers_to_menus(*g); // (once Gran Turismo mode's script made its NationData)
         shorten_tune_shop_wait(*r, vm);
@@ -2075,12 +2110,13 @@ void install_game_natives(Runtime& rt, script::Module& menu) {
             const ByteSpan r = arcade(a);
             return number(r.size() >= 0x38 && !std::all_of(r.begin() + 0x30, r.begin() + 0x38, [](u8 b) { return b == 0xFF; }));
         });
-        static_fn(*cls, "GetRaceCode", [arcade, entry, d](Vm&, const Value&, Args a) {
+        static_fn(*cls, "GetRaceCode", [arcade, entry, d, n](Vm&, const Value&, Args a) {
             if (a.size() < 2) return Value{};
             const ByteSpan r = arcade(a);
             const s32 type = arg_int(a, 1);
             s32 level = a.size() > 2 ? (a[2].kind == Kind::String ? s32(std::strtol(a[2].as_string().c_str(), nullptr, 0)) : arg_int(a, 2)) : 0;
             level = std::clamp(level, 0, 2); // ❓ below 0 the program reads before the row's entries; no script passes one
+            if (n->rt.battle && n->rt.battle->racing()) return Value{}; // (a car of the player's own: opponents of its like, by the level)
             const s32 id = entry(r, size_t(type == 0 ? level : 3 + level));
             const db::Labels* races = d->db && id != -1 ? d->db->labels("RACE") : nullptr;
             const std::string* label = races ? races->label(u32(id)) : nullptr;
@@ -2150,7 +2186,9 @@ void install_game_natives(Runtime& rt, script::Module& menu) {
             const ByteSpan row = d->car_row(player->label);
             in.player_category = row.size() > 0x11 ? row[0x11] : 0;
             sim::Equipment eq;
-            std::memcpy(eq.bytes.data(), player->record().active(), sim::Equipment::kSize);
+            const BattleCars::Racing* mine = np->rt.battle ? np->rt.battle->racing() : nullptr;
+            if (mine && mine->car != player->label) mine = nullptr;
+            std::memcpy(eq.bytes.data(), mine ? mine->record.active() : player->record().active(), sim::Equipment::kSize);
             const sim::Showroom* sr = d->showroom();
             const std::optional<sim::ShowroomFigures> own = sr ? sr->figures(eq) : std::nullopt;
             in.player_score = own ? own->evaluation : opponents::F::raw(0);
@@ -2161,6 +2199,18 @@ void install_game_natives(Runtime& rt, script::Module& menu) {
             in.count = a.size() > 4 ? arg_int(a, 4) : 5;
             in.dirt = a.size() > 5 && arg_int(a, 5) != 0;
             in.every_category = np->rt.game().multi_category_ai;
+            if (mine && mine->even) {
+                // Given its power and weight later (sim/even_field.h): any car near will do, but strong ones that drive by their front
+                // wheels alone go off the road.
+                in.offset = opponents::F::raw(0), in.range = opponents::F(0.03f);
+                // Nor one so much lighter or heavier that no percentage makes it even.
+                std::erase_if(in.list, [&](const std::string& label) {
+                    const std::optional<sim::ShowroomFigures> f = own ? d->stock_showroom(label) : std::nullopt;
+                    if (!f || f->weight <= 0 || own->weight <= 0) return own.has_value();
+                    const float heavier = float(own->weight) / float(f->weight);
+                    return heavier > 2.3f || heavier < 0.4f || (own->power.host() > 300 && d->spec(label).drive == 1);
+                });
+            }
             in.category = [d](const std::string& label, int& c) {
                 const ByteSpan r = d->car_row(label);
                 if (r.size() <= 0x11) return false;

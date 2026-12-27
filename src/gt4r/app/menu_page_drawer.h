@@ -11,6 +11,8 @@
 #include "gt4r/app/menu_image_key.h"
 #include "gt4r/app/mod_car_pictures.h"
 #include "gt4r/app/wheel_icon.h"
+#include "gt4r/menu/wheel_size_shop.h"
+#include "gt4r/menu/auto_art.h"
 
 #include "base/log.h"
 #include "formats/text/charset.h"
@@ -348,7 +350,7 @@ private:
     // A picture of the page's packs; a mod car's stands in by its body car's, a mod maker's is its own (mod_car_pictures.h).
     const gt3r::Tex1::Image* pack_image(const std::string& path) {
         const gt3r::Tex1::Image* img = project_->image(page_, path);
-        if (img || (path.find("piece/car_") == std::string::npos && path.find("piece/tune") == std::string::npos &&
+        if (img || (path.find(menu::kAutoArt) == std::string::npos && path.find("piece/car_") == std::string::npos && path.find("piece/tune") == std::string::npos &&
                     path.find("piece/wheel_mini/") == std::string::npos && path.find("gtauto/logo/") == std::string::npos &&
                     path.find("gtmode/event/ticket/") == std::string::npos))
             return img;
@@ -366,7 +368,12 @@ private:
                 return i ? std::optional<gt3r::Tex1::Image>(*i) : std::nullopt;
             }))
             slot = std::make_unique<gt3r::Tex1::Image>(std::move(*own));
-        else if (path.find("piece/wheel_mini/") != std::string::npos) slot = drawn_wheel_tile(path);
+        else if (std::optional<gt3r::Tex1::Image> art = menu::auto_art(path)) slot = std::make_unique<gt3r::Tex1::Image>(std::move(*art));
+        else if (path.find("piece/wheel_mini/") != std::string::npos) {
+            // (the wheel shop's page has the disc's tiles: auto_shop.h shows them on the makers')
+            if (const gt3r::Tex1::Image* tile = page_ == "WheelMakerRoot" ? project_->image("WheelShopRoot", path) : nullptr) slot = std::make_unique<gt3r::Tex1::Image>(*tile);
+            else slot = drawn_wheel_tile(path);
+        }
         return slot.get();
     }
     // A wheel's tile the disc and its mod lack (a car model's stock rim: formats/db/mod_wheels.h): drawn from the face texture of
@@ -804,6 +811,7 @@ private:
             // when there is none, and nothing when the key has no text either (the category
             // pages' "Real": the original's strip is empty).
             if (w.type == "ToolTipFace") s = project_->translate(page, "TOOLTIP|" + w.text("key"));
+            if (const std::string own = w.text("key"); own.compare(0, menu::kOwnHelp.size(), menu::kOwnHelp) == 0) s = own.substr(menu::kOwnHelp.size());
             if (s.empty() || s == "TOOLTIP|" + w.text("key")) {
                 s = project_->translate(page, w.text("key"));
                 if (w.type == "ToolTipFace" && s == w.text("key")) s.clear();

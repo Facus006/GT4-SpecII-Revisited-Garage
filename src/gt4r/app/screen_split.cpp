@@ -60,11 +60,12 @@ struct Setup {
     std::array<std::string, kPlayers> car;
     std::array<u32, kPlayers> paint{};
     std::array<int, kPlayers> tire{-1, -1}; // the tires chosen (-1 the car's own)
+    std::array<std::optional<menu::RaceRequest::GarageCar>, kPlayers> garage; // a garage car's parts, settings and wear
     std::array<RaceWorld::PlayerChoice, kPlayers> choice;
     std::array<int, kPlayers> view{race::DriveCamera::kInCar, race::DriveCamera::kInCar};
     std::array<bool, kPlayers> auto_drive{};
     race::SplitRules rules;
-    bool side_by_side = false, replay_split = true, hud = true, scripted = false;
+    bool side_by_side = false, monitors = false, replay_split = true, hud = true, scripted = false;
     int skip = 0, replay = 0;
     std::map<std::string, menu::OptionValue> options;
     std::shared_ptr<audio::RacePlaylist> playlist;
@@ -118,14 +119,15 @@ void fit_tires(App& app, sim::Equipment& eq, int kind) {
 // The battle's race: the world, its flow, each player's cameras and what his display is told.
 class SplitRace {
 public:
-    SplitRace(App& app, const Setup& setup) : setup_(setup) {
+    SplitRace(App& app, const Setup& setup) : app_(&app), setup_(setup) {
         customs_ = gt3r::race::load_custom_cameras(app.config()); // (the players' own cameras that are enabled, after the game's views)
         std::erase_if(customs_, [](const gt3r::race::CustomCamera& c) { return !c.enabled; });
         if (app.disc() && app.disc()->info().specii) specii_ = race::SpecIICameras::from_options(setup.options);
         WorldSetup ws;
         ws.course = setup.course;
         ws.players = int(kPlayers);
-        ws.split_screen = true;
+        ws.split_screen = !setup.monitors; // (a monitor each: as the one-player race's view)
+        ws.whole_views = setup.monitors;
         // (a car the computer drives: its driver, the computer drivers' own, takes it for the whole run)
         for (size_t i = 0; i < kPlayers; ++i)
             if (setup.auto_drive[i]) ws.computer_cars = u8(ws.computer_cars | 1u << i);
@@ -165,9 +167,12 @@ public:
             e.label = setup.car[i], e.paint = setup.paint[i], e.grid_place = int(i);
             const RaceWorld::PlayerChoice& c = setup.choice[i];
             e.automatic = c.automatic, e.asm_on = c.asm_on, e.tcs_on = c.tcs_on, e.wheel_aid = c.wheel_aid, e.driver = c.wheel_lock;
-            if (const int tire = race::split_tire(course.kind, setup.tire[i]); tire >= 0 && program) {
+            if (setup.garage[i]) e.equipment = setup.garage[i]->equipment, e.condition = setup.garage[i]->condition;
+            // (a garage car keeps its own tires but on a loose course)
+            if (const int tire = race::split_tire(course.kind, setup.garage[i] && !setup.garage[i]->built ? -1 : setup.tire[i]); tire >= 0 && program) {
                 sim::Equipment eq;
-                if (sim::stock_car(sdb, *program, e.label, eq)) {
+                if (setup.garage[i]) eq = setup.garage[i]->equipment;
+                if (setup.garage[i] || sim::stock_car(sdb, *program, e.label, eq)) {
                     fit_tires(app, eq, tire);
                     e.equipment = eq;
                 }
@@ -371,7 +376,8 @@ public:
     void set_blend(float t) { blend_ = std::clamp(t, 0.0f, 1.0f); }
 
     // (A picture narrower than 16:9 has no room for two displays beside each other.)
-    bool side_by_side() const { return setup_.side_by_side && game_area::side() > 106.0f; }
+    bool side_by_side() const { return !setup_.monitors && setup_.side_by_side && game_area::side() > 106.0f; }
+    bool monitors() const { return setup_.monitors; }
     // A half's part of the picture (0x32FCC8), and the line between the two.
     SDL_FRect half_rect(const SDL_FRect& whole, size_t i) const {
         if (side_by_side()) return {whole.x + whole.w / 2 * float(i), whole.y, whole.w / 2, whole.h};
@@ -386,6 +392,14 @@ public:
             cars = blended_;
         }
         world_->set_grade(picture_settings(replaying_).grade());
+        if (setup_.monitors) {
+            for (size_t i = 0; i < kPlayers; ++i) {
+                app_->begin_pane(i);
+                render_whole(ui, whole, i, cars, blend);
+            }
+            app_->end_pane();
+            return;
+        }
         if (!halves()) {
             const race::ViewPose pose = half_pose(0, blend);
             world_->render(ui, whole, cars, pose, 0, pose.body_hidden ? 0 : -1);
@@ -414,13 +428,48 @@ public:
         else ui.fill(whole.x, whole.y + whole.h / 2 - line / 2, whole.w, line, Color{0, 0, 0, 255});
     }
 
+    // A player's own monitor: his view as the one-player race draws it (screen_race.cpp). A replay not split shows the first's on both.
+    void render_whole(Ui& ui, const SDL_FRect& whole, size_t i, std::span<const race::CarState> cars, bool blend) {
+        const size_t shown_car = halves() ? i : 0;
+        const race::ViewPose pose = half_pose(shown_car, blend);
+        world_->render(ui, whole, cars, pose, shown_car, pose.body_hidden ? int(shown_car) : -1, int(i));
+        const gt3r::race::CustomCamera* own = custom(i);
+        const Half& me = half_[i];
+        if (replaying_ || flow_.car(i).finished || me.look_back || me.start_camera.active()) return;
+        if (!(me.mount == race::DriveCamera::kInCar ? pose.body_hidden : own && own->mirror)) return;
+        const race::ViewPose from = own ? me.camera.pose(cars[i], world_->visual(i).body_matrix(cars[i]), world_->visual(i).mounts(), race::DriveCamera::kInCar, false) : pose;
+        world_->render_mirror(ui, mirror_rect(own), cars, from, int(i), int(i), race::kMirrorZoom);
+    }
+    // The one-player race's mirror (screen_race.cpp mirror_rect).
+    static SDL_FRect mirror_rect(const gt3r::race::CustomCamera* own) {
+        const SDL_FRect c = RaceHud::canvas(-1);
+        const float k = c.h / 480.0f;
+        SDL_FRect r{c.x + 190 * k, c.y + 18 * k, 259 * k, 63 * k};
+        if (own) {
+            r.w = std::min(r.w * own->mirror_size, c.w), r.h = std::min(r.h * own->mirror_size, c.h);
+            r.x = std::clamp(c.x + own->mirror_x * c.w - r.w / 2, c.x, c.x + c.w - r.w);
+            r.y = std::clamp(c.y + own->mirror_y * c.h - r.h / 2, c.y, c.y + c.h - r.h);
+        }
+        return r;
+    }
+
     // What a player's display shows.
     void fill(HudState& h, const RaceHud& hud, size_t i) const {
         const std::span<const race::CarState> cars = shown();
         const Half& me = half_[i];
         const race::CarState& c = cars[i];
         const race::CarSpec& spec = world_->visual(i).spec();
-        h.split = side_by_side() ? 2 : 1, h.half = int(i);
+        h.split = setup_.monitors ? 0 : side_by_side() ? 2 : 1, h.half = int(i);
+        if (setup_.monitors) {
+            // The one-player race's display: the driver's panel in the car's own views.
+            const gt3r::race::CustomCamera* own = custom(i);
+            h.driver_view = !replaying_ && (own ? own->incar_hud : !race::DriveCamera::chase(me.mount));
+            h.turbo = false, h.boost = 0;
+            if (!replaying_) world_->boost(i, h.turbo, h.boost);
+            h.nitrous = replaying_ ? std::nullopt : world_->nitrous_share(i);
+            h.odometer_m = world_->odometer(i), h.trip_m = replaying_ ? 0 : me.distance;
+            if (const float top = world_->car_top_speed(i); top > 0) h.top_speed = top;
+        }
         h.replay = replaying_;
         h.speed = c.speed, h.rpm = c.engine_rpm, h.gear = c.gear, h.clutch_closed = c.clutch_closed, h.gear_flash = me.gear_flash;
         h.stepless = world_->stepless(i);
@@ -428,6 +477,7 @@ public:
         h.throttle = c.throttle, h.brake = c.brake;
         h.clutch_shown = !replaying_ && clutch_shown_[i];
         h.clutch = h.clutch_shown ? clutch_throw_[i] : 0.0f;
+        h.launch = replaying_ ? 0 : world_->launch(i);
         h.fuel_on = world_->counts_fuel(), h.fuel = replaying_ ? 1.0f : world_->fuel_share(i);
         h.tires_on = !replaying_ && world_->wears_tires();
         for (int w = 0; w < 4; ++w) h.tire_rgb[w] = h.tires_on ? race::tire_color(world_->tire_level(i, w)) : 0;
@@ -623,6 +673,7 @@ private:
         world_->present(cars, at, live);
     }
 
+    App* app_ = nullptr;
     Setup setup_;
     std::unique_ptr<RaceWorld> world_;
     std::array<input::HShifter, kPlayers> shifter_;
@@ -662,6 +713,10 @@ public:
             setup_.car = {q.car, q.car_2p};
             setup_.paint = {u32(std::max(0, q.paint)), u32(std::max(0, q.paint_2p))};
             setup_.tire = {q.tire, q.tire_2p};
+            // (a car of a garage: its label is not in the request's car_code)
+            setup_.garage = q.garage_cars;
+            for (size_t i = 0; i < kPlayers; ++i)
+                if (const auto& c = setup_.garage[i]) setup_.car[i] = c->car, setup_.paint[i] = u32(std::max(0, c->paint));
             setup_.options = g.options;
             setup_.playlist = playlist_from(g.bgm_playlist);
             pictures_from_options(setup_.options);
@@ -689,6 +744,8 @@ public:
         if (menus_) {
             setup_.side_by_side = app.video().split_side_by_side; // (Settings > Display > Two-player split)
             for (size_t i = 0; i < kPlayers; ++i) setup_.choice[i] = player_choice(i);
+            // (Settings > Display > Two-player split: Two monitors)
+            if (app.gpu() && app.db()) setup_.monitors = app.span_monitors();
         }
         if (!app.vfs()->exists("crs/" + setup_.course) && setup_.course.rfind("r_", 0) == 0) {
             LOG_WARN("Split: the disc has no reversed layout crs/%s: the course is driven forward", setup_.course.c_str());
@@ -708,15 +765,18 @@ public:
                 LOG_WARN("Split: %s", e.what());
                 race_.reset();
             }
+        if (!race_) app.end_span();
         if (!race_ && menus_) leave(app);
     }
     ~SplitScreen() override {
         stop_feedback();
+        app_.end_span();
         if (keys_lent_) app_.input().set_keyboard(1, false);
     }
 
     bool follows_aspect() const override { return race_ != nullptr; }
     bool view_fills_narrow() const override { return race_ != nullptr; }
+    bool spans_monitors() const override { return race_ && race_->monitors(); }
 
     void update(App& app, double dt) override {
         const MenuInput& m = app.menu();
@@ -810,9 +870,19 @@ public:
                 if (!d.suggested_gear) h.suggested_gear = -1, h.suggested_blink = false;
                 h.replay_display = settings_.replay_display;
                 // (Under the results page the two displays are out but for their messages.)
+                if (setup_.monitors) app.begin_pane(i);
                 hud_->draw(ui, h);
             }
         }
+        if (!setup_.monitors) return draw_pages(app, ui, whole, results);
+        // Each on his own monitor: the results and the pause whole on both, not across them.
+        for (size_t i = 0; i < kPlayers; ++i) app.begin_pane(i), draw_pages(app, ui, whole, results);
+        app.end_pane();
+    }
+
+private:
+    // Over the picture: the results page and the pause.
+    void draw_pages(const App& app, Ui& ui, const SDL_FRect& whole, bool results) {
         if (results && hud_) {
             const auto& rows = race_->board().rows();
             hud_->draw_movie(*result_movie_, *result_, nullptr, [&](std::span<const RaceHud::MovieExternal> ext) {
@@ -831,10 +901,10 @@ public:
                 ui.text_center(Ui::kHeight / 2 - 10, "PAUSED", colors::kText);
                 ui.text_center(Ui::kHeight / 2 + 6, Ui::expand_prompts("{Start}: go on   {Triangle}: leave the race"), colors::kDim);
             }
+            if (!app.touch_ui()) draw_car_volumes_hint(app, ui, 6);
         }
     }
 
-private:
     // What a player chose, as the battle's sequence takes it (0x10C0E8, 0x3D6350): the car page's driving options, the options'
     // steering assistance and active steering of his controller.
     RaceWorld::PlayerChoice player_choice(size_t i) {
@@ -853,6 +923,7 @@ private:
         RaceWorld::PlayerChoice c;
         c.automatic = (i ? q.manual_2p : q.manual) == 0;
         c.asm_on = (i ? q.assist_asm_2p : q.assist_asm) != 0, c.tcs_on = (i ? q.assist_tcs_2p : q.assist_tcs) != 0;
+        if (q.garage_cars[i] && !q.garage_cars[i]->built) c.asm_on = c.tcs_on = true; // (as in Gran Turismo mode: the car's own settings say how much)
         const std::string assist = text(i ? "steering_assist_2p" : "steering_assist_1p");
         c.wheel_lock = assist == "PROFESSIONAL" ? 1 : assist == "SIMULATION" ? 2 : 0;
         c.wheel_aid = flag(i ? "active_steering_2p" : "active_steering_1p");
@@ -916,6 +987,7 @@ private:
     }
 
     void update_pause(App& app, const MenuInput& m, double dt) {
+        if (m.pressed(PadButton::Square)) return app.push(make_car_volumes_screen()); // (ours: the race's sounds one by one)
         if (!pause_) {
             if (m.pressed(PadButton::Start)) pause_result_ = "continue";
             else if (m.pressed(PadButton::Triangle)) pause_result_ = "exit";

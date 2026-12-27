@@ -6,6 +6,7 @@
 
 #include "gt4r/sim/equipment.h"
 #include "gt4r/sim/program.h"
+#include "gt4r/sim/wheel_size.h"
 
 #include <array>
 
@@ -14,6 +15,12 @@ namespace gt4r::sim {
 struct Spec {
     static constexpr u32 kSize = 0x600;
     std::array<u8, kSize> bytes{};
+    // Ours, beside the program's bytes: the car's own tune (wheel_size.h OwnSetup) and its turbine kit's stage (0: none, or as sold).
+    EngineTune tune;
+    int turbo_stage = 0;
+    int launch_rpm = 0; // the launch control's limit, with the ECU upgrade fitted (0: none)
+    int bangs() const { return turbo_stage >= kBangStage ? int(tune.bangs) : 0; }
+    bool shift_bang() const { return turbo_stage >= kBangStage && tune.shift_bang; }
     u8 b(u32 o) const { return bytes[o]; }
     gt3r::s8 sb(u32 o) const { return gt3r::s8(bytes[o]); }
     u16 h(u32 o) const { return u16(bytes[o] | (bytes[o + 1] << 8)); }

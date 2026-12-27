@@ -377,7 +377,9 @@ RaceWorld::RaceWorld(App& app, const WorldSetup& setup) : app_(app), setup_(setu
         for (const db::CarEntry& c : cars)
             if (c.label == e.label) entry = &c;
         if (!entry) throw FormatError("The car database has no car " + e.label + ".");
-        const race::CarSpec spec = race::read_car_spec(*app.db(), entry->label);
+        race::CarSpec spec = race::read_car_spec(*app.db(), entry->label);
+        if (e.equipment) race::note_ride_height(spec, *e.equipment);
+        if (e.equipment) race::apply_wheel_size(spec, *e.equipment); // (the wheels' size chosen for a garage car at GT Auto)
         // A fitted wing: the entry's, else its equipment's WING part (record +0x100, table 30).
         std::string wing = e.wing;
         if (wing.empty() && e.equipment) {
@@ -407,7 +409,8 @@ RaceWorld::RaceWorld(App& app, const WorldSetup& setup) : app_(app), setup_(setu
                           app.vfs()->exists("car/open/" + entry->model);
         const bool showroom = setup.showroom_cars && app.vfs()->exists("car/menu/" + entry->model);
         const std::string folder = showroom ? "car/menu/" : open ? "car/open/" : "car/lod/";
-        const std::string key = folder + entry->model + "#" + std::to_string(e.paint) + "#" + wing + "#" + wheel + "#" + std::to_string(lamp_level) + (mod_body ? "#" + mod_body->key() : std::string());
+        const std::string key = folder + entry->model + "#" + std::to_string(e.paint) + "#" + wing + "#" + wheel + "#" + std::to_string(lamp_level) + (mod_body ? "#" + mod_body->key() : std::string()) +
+                                (e.equipment ? "#" + race::wheel_size_key(*e.equipment) : std::string());
         if (const auto [at, fresh] = job_of.try_emplace(key, jobs.size()); fresh) {
             CarJob& job = jobs.add();
             job.key = key, job.label = entry->label, job.spec = spec;
@@ -1637,6 +1640,12 @@ bool RaceWorld::clutch_pedal_works(size_t i) const {
     return !(gt3r::u8(p.kind - 1) < 4) && p.layout != 7 && session_->gt4_record(i).drive.d.x13 != 4;
 }
 
+int RaceWorld::launch(size_t i) const {
+    if (!session_ || i >= session_->cars().size() || !session_->gt4_rules()) return 0;
+    const sim::Launch& a = session_->gt4_record(i).drive.e.launch;
+    return a.state == sim::Launch::On ? a.rpm : a.state == sim::Launch::Ready ? -a.rpm : 0;
+}
+
 bool RaceWorld::suggested_gear_blinks(size_t i) const {
     return field_ && session_ && i < car_visuals_.size() && field_->suggestion(i).firm;
 }
@@ -2384,7 +2393,7 @@ bool RaceWorld::all_nearest() const { return (lens_ && lens_->full_detail) || ap
 RaceWorld::Scene RaceWorld::collect(std::span<const race::CarState> cars, const race::ViewPose& pose, size_t focus, int hidden, int half, float aspect, float lines) {
     Impl& m = *impl_;
     Scene s;
-    const bool split = half >= 0, first_view = half <= 0;
+    const bool split = half >= 0 && !setup_.whole_views, first_view = half <= 0;
     s.split = split, s.hidden = hidden;
     Impl::ViewState& v = m.views[first_view ? 0 : 1];
     const bool photo = lens_ && lens_->photo_lists;
@@ -2529,7 +2538,7 @@ RaceWorld::Scene RaceWorld::collect(std::span<const race::CarState> cars, const 
     // High car detail ([video] car_detail = high, ours; the shared engine's render/detail_plan.h): the room the frame rate
     // leaves goes to the cars' nearest models here, and to their showroom rims' copies once the items are made. The one view's
     // only: a split screen, a headset, the mirror and the photo modes keep the game's rule (the free photo mode its own).
-    if (app_.car_detail() == settings::CarDetail::High && !split && !m.eyes && !lens_ && !app_.scripted() && app_.gpu() && v.view) {
+    if (app_.car_detail() == settings::CarDetail::High && half < 0 && !m.eyes && !lens_ && !app_.scripted() && app_.gpu() && v.view) {
         const float fovy = pose.fovy(aspect);
         m.detail.begin(app_.detail_budget(), {*app_.gpu(), *v.view, pose.eye, pose.view, render::perspective(fovy, aspect, 0.1f, 100.0f)}, v.view->stats().triangles, n);
         const int copies = m.detail.view().far_copies();
@@ -2611,7 +2620,7 @@ RaceWorld::Scene RaceWorld::collect(std::span<const race::CarState> cars, const 
     if (!split) course_->add_after_items(m.items);
     // The sparks and the leaves: the one-player view and the photos, not a split screen's halves (0x33EAB8).
     if (!split && m.particles)
-        m.particles->add_items(m.items, pose.view, effects_blend_, lens_.has_value(), env, race::engine_multiplies_picture() ? course_->color_scale() : 1.0f);
+        m.particles->add_items(m.items, pose.view, effects_blend_, lens_.has_value() || setup_.whole_views, env, race::engine_multiplies_picture() ? course_->color_scale() : 1.0f);
     if (m.smoke.loaded()) {
         // The puffs after everything else of the scene, facing the camera.
         gt3r::race::TyreSmoke::View sv;
@@ -2892,7 +2901,7 @@ void RaceWorld::draw_view(Ui& ui, render::View3D& view3d, const SDL_FRect& rect,
     }
     // The displayed frames' time, smoothed (motion blur's shutter, the auto-exposure's pace); a physics step when
     // scripted or split.
-    if (!app_.scripted() && !scene.split) {
+    if (!app_.scripted() && !scene.split && !setup_.whole_views) {
         const Uint64 now_ns = scene.new_frame ? SDL_GetTicksNS() : cinema_prev_ns_; // (both eyes: one time)
         if (cinema_prev_ns_ != 0 && now_ns > cinema_prev_ns_) {
             const float raw_dt = float(now_ns - cinema_prev_ns_) * 1e-9f;
@@ -3244,7 +3253,8 @@ void RaceWorld::render_mirror(Ui& ui, const SDL_FRect& rect, std::span<const rac
     if (!app_.gpu() || rect.w <= 0 || rect.h <= 0) return;
     Impl::ViewState& v = m.views[half <= 0 ? 0 : 1];
     if (!v.mirror) v.mirror = std::make_unique<render::View3D>(*app_.gpu());
-    const float kDepth = half >= 0 ? 60 : 120;
+    const bool split = half >= 0 && !setup_.whole_views;
+    const float kDepth = split ? 60 : 120;
     const float t = std::tan(pose.fovy() * 0.5f) / zoom;
     // Every car at level 2 (0x341E50 gives it to the cars' pass; Prologue's 0x380638). The size factor is recomputed for the
     // mirror's projection (0x456918: one unit's height at depth 1 in its `lines` x 10 / 7; 121.38 in the one view's): the drivers go by it.
@@ -3254,7 +3264,7 @@ void RaceWorld::render_mirror(Ui& ui, const SDL_FRect& rect, std::span<const rac
     lod_view.forced = 2;
     if (all_nearest()) lod_view.k *= 1.0e4f, lod_view.nearest = true; // ([video] car_detail = full: their nearest level)
     m.mirror_items.clear();
-    course_->add_items(m.mirror_items, pose.eye, half >= 0 ? race::CourseScene::View::HalfMirror : race::CourseScene::View::Mirror);
+    course_->add_items(m.mirror_items, pose.eye, split ? race::CourseScene::View::HalfMirror : race::CourseScene::View::Mirror);
     race::scenery_multiply(m.mirror_items, 0, m.mirror_items.size(), course_->scenery_fix()); // (its own second multiply, step 9)
     const size_t n = std::min(cars.size(), car_visuals_.size());
     // The ghost among the cars as in the race view: before the cars nearer than it.

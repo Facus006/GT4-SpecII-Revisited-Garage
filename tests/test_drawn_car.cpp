@@ -269,6 +269,31 @@ TEST(drawn_car_keeps_its_tires_under_the_arches) {
     CHECK(worst_drawn < 1e-4);
 }
 
+// A car set lower than it was sold keeps its tires on the road: its wheels go up into the arches (CarSpec::own_stance).
+TEST(lowered_car_stands_on_the_road) {
+    race::CarSpec spec;
+    spec.tire_top[0] = spec.tire_top[1] = 0.52f; // (as sold: 2 x 0.31 - 0.13 = 0.49)
+    const auto lowest = [&](float ride) { // how far under the road a tire is drawn
+        race::CarState s;
+        s.up = {0, 1, 0}, s.right = {1, 0, 0}, s.forward = {0, 0, -1}, s.position = {0, ride, 0};
+        spec.ride_height[0] = spec.ride_height[1] = ride;
+        float under = 0;
+        for (int w = 0; w < 4; ++w) s.wheels[w].center = {w & 1 ? 0.75f : -0.75f, 0.31f, w < 2 ? -1.3f : 1.3f};
+        for (int w = 0; w < 4; ++w) under = std::max(under, 0.31f - race::drawn_hub(s, spec, w).y);
+        return under;
+    };
+    CHECK(lowest(0.13f) < 1e-5f && lowest(0.03f) > 0.05f);
+    sim::Equipment eq;
+    eq.set_h(sim::Equipment::RideFront, 130), eq.set_h(sim::Equipment::RideRear, 130);
+    spec.ride_height[0] = spec.ride_height[1] = 0.13f;
+    race::note_ride_height(spec, eq);
+    CHECK(!spec.own_stance[0] && !spec.own_stance[1]); // (as sold)
+    eq.set_h(sim::Equipment::RideFront, 30), eq.set_h(sim::Equipment::RideRear, 5);
+    race::note_ride_height(spec, eq);
+    CHECK(spec.own_stance[0] && spec.own_stance[1]);
+    for (float ride : {0.13f, 0.06f, 0.03f, 0.005f}) CHECK(lowest(ride) < 1e-5f);
+}
+
 // Brake parts and rotor glow draw in one in-order run: the opaque rotor and caliper back write
 // depth first, then the additive rotor glow draws before the blended caliper face (which writes
 // no depth and must cover the glowing rotor rather than have the glow added over it).

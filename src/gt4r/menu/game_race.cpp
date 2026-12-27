@@ -5,6 +5,7 @@
 #include "gt4r/menu/game_bspec.h"
 #include "gt4r/formats/db/race_labels.h"
 #include "gt4r/formats/db/mod_events.h"
+#include "gt4r/menu/battle_cars.h"
 #include "gt4r/menu/game_internal.h"
 #include "gt4r/menu/race_natives.h"
 #include "gt4r/menu/prologue_passcode.h"
@@ -745,7 +746,9 @@ s64 Runtime::race_finished(const RaceResult& r) {
             if (f.entry == 0) car = f.car;
         const s32 have = work.get("BestTime"); // (the sequence's best: none before a run, 0x112E78 / 0x117718)
         if ((r.course_kind == 7 || r.course_kind == 1) && (have <= 0 || r.best_lap_ms < u32(have))) {
-            if (const int u = course_record_unit(d, s, r.course, true); u >= 0)
+            if (r.built) {
+                if (battle) battle->lap(r.course, r.best_lap_ms);
+            } else if (const int u = course_record_unit(d, s, r.course, true); u >= 0)
                 ranking_insert(d, s.course_record, size_t(u) * kCourseUnit, false, r.best_lap_ms, car, ranking_pass_code(d, r, r.course_kind == 7 ? 0 : 1, r.best_lap_ms));
             work.set("BestTime", s32(r.best_lap_ms));
         } else if (r.course_kind == 6 && r.finished) {
@@ -770,7 +773,7 @@ s64 Runtime::race_finished(const RaceResult& r) {
     // drove and finished keeps its A-spec points when they are the course's best (0x111E98: the course of the race's row,
     // its record made when it has none, 0x433C10; 0x4336D0: at most 255), shown on the course page.
     if (r.kind == RaceResult::Kind::Course && r.course_kind == 7) {
-        if (s.race_session.sequence == "single_race" && r.finished && !r.watched && r.score >= 0) {
+        if (s.race_session.sequence == "single_race" && r.finished && !r.watched && !r.built && r.score >= 0) {
             const Value label[1] = {Value::string(r.course)};
             const Value record = vm().attribute(vm().lookup("game"), "course_record");
             const Value course = record.p ? vm().call(vm().attribute(record, "getUnit"), label) : Value{};

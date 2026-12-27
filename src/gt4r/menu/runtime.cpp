@@ -1,4 +1,6 @@
+#include "gt4r/menu/battle_cars.h"
 #include "gt4r/menu/runtime.h"
+#include "gt4r/menu/wheel_size_shop.h"
 #include "gt4r/menu/faces_car.h"
 #include "gt4r/menu/stand_ins.h"
 #include "gt4r/photo/film.h"
@@ -52,7 +54,7 @@ const KeyCode kKeys[] = {
     {Key::Up, "up", 0xFF52},       {Key::Down, "down", 0xFF54},     {Key::Left, "left", 0xFF51},   {Key::Right, "right", 0xFF53},
     {Key::Accept, "accept", 0xFF0D}, {Key::Cancel, "cancel", 0xFF1B}, {Key::Start, "start", 0xFF8D}, {Key::Select, "select", 0xFF63},
     {Key::L1, "l1", 0xFFC8},       {Key::R1, "r1", 0xFFD2},         {Key::L2, "l2", 0xFFC9},       {Key::R2, "r2", 0xFFD3},
-    {Key::Square, "square", 0xFFFF}, {Key::Triangle, "triangle", 0xFF13},
+    {Key::Square, "square", 0xFFFF}, {Key::Triangle, "triangle", 0xFF13}, {Key::Circle, "circle", 0xFFFE},
 };
 
 } // namespace
@@ -533,6 +535,8 @@ bool Runtime::cursor_visible() const { return vm_->attribute(render_context_, "c
 float Runtime::fade_cover() const { return transition_cover(vm_->attribute(render_context_, "transition")); }
 
 std::string Runtime::translate(const Value& module, const std::string& page, const std::string& key) {
+    if (own_text && !page.empty())
+        if (std::optional<std::string> t = own_text(page, key)) return *std::move(t);
     if (!page.empty())
         if (const auto p = added_text_.find(page); p != added_text_.end())
             if (const auto t = p->second.find(key); t != p->second.end()) return t->second;
@@ -764,6 +768,7 @@ void Runtime::finish() {
         // result routines): the car raced (a test's own, a garage car), the garage car's place, the B-spec driver's book and the
         // course's marks. (Not the car of the race before: a test run by Next Test leaves its car in the request.)
         game_->race.car = race->car, game_->race.garage_slot = race->garage_slot;
+        game_->race.garage_cars = race->garage_cars, game_->race.even = race->even;
         game_->race.bspec_book = race->bspec_book, game_->race.bspec_course_marks = race->bspec_course_marks;
         game_->race.bspec_course_known = race->bspec_course_known;
     }
@@ -1049,6 +1054,7 @@ void Runtime::update() {
     step_frame_objects();
     if (!transition_defers_focus(vm_->attribute(render_context_, "transition"))) queue_focus_events();
     pump();
+    if (own_step) own_step();
     if (autosave_due_ && !suspend_exit_ && running_.empty() && events_.empty()) {
         autosave_due_ = false;
         // (A script may set an option with no apply or save of it: Spec II's settings page, whose choices would be lost if
@@ -1368,6 +1374,8 @@ bool Runtime::take_key(Key k) {
 void Runtime::dispatch_key(Key pressed, const std::shared_ptr<LiveWidget>& to) {
     const std::shared_ptr<LiveWidget> page = pages_.empty() ? nullptr : pages_.back();
     if (!page) return;
+    if (own_keys && own_keys(pressed)) return;
+    if (battle && battle->key(pressed)) return;
     const std::shared_ptr<LiveWidget> focus = to ? to : page->focus.lock();
     std::vector<std::shared_ptr<LiveWidget>> chain;
     for (LiveWidget* w = focus ? focus.get() : page.get(); w; w = w->parent_widget()) {

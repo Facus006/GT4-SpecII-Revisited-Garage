@@ -37,7 +37,7 @@ F peak_slip(const rules::Tire& t) {
 void drive_blocks(const Spec& s, const Program& program, const gt3r::sim::exact::Params& p, rules::DriveExtra& x) {
     (void)s, (void)program;
     rules::EngineBlock& e = x.e;
-    e.rev_limit = p.e.rev_limit, e.idle = p.e.idle;
+    e.rev_limit = p.e.rev_limit, e.idle = p.e.idle, e.limiter_drop = s.tune.drop();
     e.power_cap_on = p.e.power_cap_on, e.power_cap = p.e.power_cap, e.power_cap_soft = p.e.power_cap_soft;
     // The turbo (0x34ED48): the cap (+0x113 x 0.1) with a first stage's knee (+0x116, x 100 rpm), peak and rate
     // (+0x118 / +0x11A, x 0.1), a second's when all three of its bytes (+0x117, +0x119, +0x11B) are set; each
