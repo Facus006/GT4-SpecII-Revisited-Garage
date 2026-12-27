@@ -1,3 +1,5 @@
+**English** | [Leer en español](README.es.md)
+
 > [!IMPORTANT]
 > **This is an unofficial fork, "Garage", based on GT4 SpecII Revisited v1.1.1.** It is not made or supported by the original
 > authors: please report problems with it in this repository, not in theirs.
@@ -20,6 +22,27 @@
 - **2 players:** cars from the garage, or built on the spot; each player on a monitor of their own.
 - **A volume for each sound in the race.**
 - **DDS images** in PCSX2 texture packs.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/garage/mis-autos.webp" alt="My cars, a new button in Arcade"><br>My cars, a new button in Arcade</td>
+    <td width="50%"><img src="docs/images/garage/gt-auto.webp" alt="GT Auto for a car of your own"><br>GT Auto for a car of your own</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/images/garage/motor.webp" alt="Engine swap, extra power and rev limit, with the power curves"><br>Engine swap, extra power and rev limit, with the power curves</td>
+    <td width="50%"><img src="docs/images/garage/preparacion.webp" alt="Limiter, exhaust pops and launch control"><br>Limiter, exhaust pops and launch control</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/images/garage/ruedas.webp" alt="Wheel fitment: width, profile and rim, front and rear"><br>Wheel fitment: width, profile and rim, front and rear</td>
+    <td width="50%"><img src="docs/images/garage/suspension.webp" alt="Ride height for each axle"><br>Ride height for each axle</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/images/garage/rivales.webp" alt="Even rivals, in the race options"><br>Even rivals, in the race options</td>
+    <td width="50%"><img src="docs/images/garage/grilla.webp" alt="The grid with even rivals: power and weight like yours"><br>The grid with even rivals: power and weight like yours</td>
+  </tr>
+</table>
+
+The menus follow your disc's language; these pictures are in Spanish.
 
 Only offline play was tested with these changes. What changed in the code: [docs/GARAGE.md](docs/GARAGE.md); how it was built:
 [docs/GARAGE_BUILD.md](docs/GARAGE_BUILD.md) (both in Spanish). The changes were designed and tested by [Facus006](https://github.com/Facus006), with the code written with Claude (AI).
