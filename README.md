@@ -1,3 +1,33 @@
+> [!IMPORTANT]
+> **This is an unofficial fork, "Garage", based on GT4 SpecII Revisited v1.1.1.** It is not made or supported by the original
+> authors: please report problems with it in this repository, not in theirs.
+>
+> **All credit for the game port goes to its creators:**
+> - [sxdot and the GT4 SpecII Revisited contributors](https://github.com/sxdot/GT4-SpecII-Revisited), the project this is a fork of
+> - [Matthew Pulsipher and contributors](https://github.com/matt-pulsipher/GT4-revisited): GT4 Revisited and its engine, [GT3 Revisited](https://github.com/matt-pulsipher/GT3-revisited)
+> - [TheAdmiester and the Spec II team](https://www.theadmiester.co.uk/specii/): the Gran Turismo 4 Spec II mod
+>
+> The donation links below are theirs. To get the official version, go to [their releases](https://github.com/sxdot/GT4-SpecII-Revisited/releases/latest).
+
+## What this fork adds
+
+- **Wheel fitment in GT Auto:** rim diameter, tire profile and widths, front and rear, on top of the game's own wheels.
+- **Engine shop:** engine swaps, turbo stages, gearboxes and drivetrain, with the power each part adds.
+- **Engine tune:** rev limit, limiter type, extra power, exhaust pops and flames.
+- **Launch control**, unlocked by the ECU.
+- **Free ride height** for each axle, seen in the race and in the showroom.
+- **My cars in Arcade:** build a car from the game's own showroom, keep it and race it in Single Race, Time Trial or 2 Player Battle. Rivals can be evened out to its power and weight.
+- **2 players:** cars from the garage, or built on the spot; each player on a monitor of their own.
+- **A volume for each sound in the race.**
+- **DDS images** in PCSX2 texture packs.
+
+Only offline play was tested with these changes. What changed in the code: [docs/GARAGE.md](docs/GARAGE.md); how it was built:
+[docs/GARAGE_BUILD.md](docs/GARAGE_BUILD.md) (both in Spanish). The changes were designed and tested by [Facus006](https://github.com/Facus006), with the code written with Claude (AI).
+
+No game data is included: you need your own disc image. Gran Turismo is a trademark of Sony Interactive Entertainment; this project is not affiliated with Sony or Polyphony Digital.
+
+---
+
 <p align="center">
   <img src="docs/images/banner.webp" alt="GT4 SpecII Revisited" width="100%">
 </p>

@@ -16,6 +16,7 @@ Revisited's engine and includes the components below; their notices follow.
 | [Barlow](https://github.com/jpt/barlow) (Semi Condensed Medium, Condensed SemiBold) | — | SIL Open Font License 1.1 (`Barlow-OFL.txt`) | the font of the app's own pages, built in |
 | [PromptFont](https://shinmera.com/promptfont) by Yukari "Shinmera" Hafner, based on Xolonium by Severin Meyer | 1.10 | SIL Open Font License 1.1 (`PromptFont-OFL.txt`) | controller and keyboard button icons, built in |
 | [stb_truetype](https://github.com/nothings/stb) by Sean Barrett | 1.26 | Public domain or MIT | drawing those fonts |
+| [bcdec](https://github.com/iOrange/bcdec) by Sergii Kudlai | — | MIT or Unlicense (`engine/gt3r/third_party/bcdec/LICENSE`, by `patches/engine/zz-pcsx2-dds.patch`) | this fork: decoding DDS images of texture packs |
 | [stb_vorbis](https://github.com/nothings/stb) by Sean Barrett | 1.24 | Public domain or MIT | decoding Ogg Vorbis music |
 | [dr_mp3, dr_flac, dr_wav](https://github.com/mackron/dr_libs) by David Reid | 0.7.4, 0.13.4, 0.14.6 | Public domain or MIT-0 | decoding the player's own music (and FLAC-compressed CHD hunks) |
 | [Khronos](https://github.com/KhronosGroup/OpenGL-Registry) OpenGL ES 3.0 headers | — | MIT and Apache 2.0 | building the OpenGL ES renderer (Windows, Linux) |
@@ -451,3 +452,25 @@ Copyright The Khronos Group Inc. (the license text as the loader's package carri
    See the License for the specific language governing permissions and
    limitations under the License.
 ```
+
+## bcdec
+
+Copyright (c) 2022 Sergii Kudlai
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
+of the Software, and to permit persons to whom the Software is furnished to do
+so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
