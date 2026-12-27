@@ -105,6 +105,7 @@ bool squeezed_for_16_9(const std::vector<std::pair<std::string, std::string>>& p
     };
     std::vector<Sized> named;
     for (const auto& [name, path] : pictures) {
+        if (path.size() > 4 && (path[path.size() - 3] | 0x20) == 'd') continue; // (.dds: only PNG headers are read below)
         unsigned w = 0, h = 0;
         for (size_t at = name.find("-r"); at != std::string::npos; at = name.find("-r", at + 2))
             if (std::sscanf(name.c_str() + at, "-r%ux%u-", &w, &h) == 2) break;
